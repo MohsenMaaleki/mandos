@@ -115,8 +115,9 @@ CMD="${1:-}"; [ $# -gt 0 ] && shift
 # Trust: a box run takes its image, its install command, the files it copies in and out and the folders it mounts from this
 # repo's command files (.factory.json, scripts/box/). They count only as you approved them (`python scripts/factory.py trust
 # --accept`, signed with your key outside the repo). FACTORY_UNLOCK=1 (the leader's setup switch) skips the check; a gate
-# that already checked this checkout says so. build, check, status, rm and gc start nothing from the tree: not asked.
-case "$CMD" in install|net|audit|run|probe|shell)
+# that already checked this checkout says so. build and check are asked too: both build the image from scripts/box/ when it
+# is not there yet. status, rm and gc start nothing from the tree: not asked.
+case "$CMD" in build|check|install|net|audit|run|probe|shell)
   if [ "${FACTORY_UNLOCK:-0}" != 1 ] && [ "${FACTORY_TRUST_OK:-}" != "$ROOT" ] && { [ -f scripts/factory.py ] || [ -f .factory/kit.json ]; }; then
     TRUST_OUT="$(kitpy trust 2>&1)"
     case "$(printf '%s\n' "$TRUST_OUT" | tail -n 1)" in

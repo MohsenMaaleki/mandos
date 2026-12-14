@@ -90,10 +90,10 @@ that the result is valid JSON.
 
 ## 8. Build and check
 ```
-bash scripts/box.sh build                       # only with "box" set; prints BOX=OK image=...
+FACTORY_UNLOCK=1 bash scripts/box.sh build      # only with "box" set; prints BOX=OK image=...
 FACTORY_UNLOCK=1 bash scripts/box.sh install    # only with "box" set, before --check so it sees the box's own tools;
                                                 # FACTORY_UNLOCK=1 because the command files are approved only in step 10
-bash scripts/gate.sh --check                    # every tool found (here and in the box); fix gate*.cmd until GATE=CHECK ok
+FACTORY_UNLOCK=1 bash scripts/gate.sh --check   # every tool found (here and in the box); fix gate*.cmd until GATE=CHECK ok
 FACTORY_UNLOCK=1 bash scripts/gate.sh init      # the adoption gate; must print GATE=PASS
 bash scripts/selftest.sh                        # must end "0 failed" (macOS: GNU sed and date first on PATH)
 python scripts/factory.py doctor                # DOCTOR=PASS or WARN; no FAIL lines

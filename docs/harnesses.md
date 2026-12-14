@@ -60,16 +60,16 @@ Without them (any other harness) nothing is checked before a tool call; the gate
 4. Put your stack's commands in `scripts/gate.cmd`, `scripts/gate.deps.cmd` and `scripts/gate.full.cmd`: one line each,
    `&&`-joined, with a test runner that prints test names ([guide.md](guide.md) §6 has a line per stack). As shipped they
    hold an Expo/pnpm example.
-5. Build the box image (only with `"box"` set), then read and approve the files that decide what runs here. The gate,
+5. Read and approve the files that decide what runs here, then build the box image (only with `"box"` set). The gate,
    `verify` and `second-opinion` run what the command files say, so `.factory.json`, `scripts/gate*.cmd`,
    `scripts/verify.cmd`, the kit's own scripts and hooks, the box's files and the workflows are on this list next to
    the instruction files. The approval is signed with your own key and kept outside git (a `trust.json` that came
    with a clone approves nothing), and until it is given, or after a listed file is new, changed or deleted, the
    gate, the box, `verify` and `second-opinion` refuse to run:
    ```bash
-   bash scripts/box.sh build
    python scripts/factory.py trust            # lists them
    python scripts/factory.py trust --accept   # after you have read them; it commits its own lock file
+   bash scripts/box.sh build
    ```
 6. Install the box's dependencies (only with `"box"` set, so `--check` and `doctor` see the box's own tools), check
    the setup, then run the adoption gate and commit:

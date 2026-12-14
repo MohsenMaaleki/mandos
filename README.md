@@ -175,12 +175,12 @@ Override any role in `.factory.json` with a tier or model ID (e.g. `"models": {"
    python scripts/factory.py adapter --write
    ```
 3. Put your stack's commands in `scripts/gate.cmd` (fast: lint, types, tests that print their names), `scripts/gate.deps.cmd` (dependency audit), and `scripts/gate.full.cmd` (full suite, `semgrep`, build). The files ship with an Expo/pnpm example; [`docs/guide.md`](docs/guide.md) §6 has a line for each common stack.
-4. Build the box image (only with `"box"` set), then read and approve the files that decide what runs in this repo:
+4. Read and approve the files that decide what runs in this repo, then build the box image (only with `"box"` set):
    ```bash
-   bash scripts/box.sh build
    python scripts/factory.py trust            # lists them: instruction files, settings, .factory.json, gate*.cmd, verify.cmd,
                                               # the kit's scripts and hooks, the box's files, workflows
    python scripts/factory.py trust --accept   # after you have read them
+   bash scripts/box.sh build
    ```
    *(The approval is signed with your own key and kept outside git, so a clone approves nothing; until you approve, and after any of these files is new, changed or deleted, the gate, the box, `verify` and `second-opinion` refuse to run.)*
 5. Install the box's dependencies (only with `"box"` set), verify your setup, run the adoption gate, and commit:

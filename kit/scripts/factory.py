@@ -2690,12 +2690,7 @@ def gate_key(create=False):
             time.sleep(0.05)
         return bool(size())
     if create and not size():
-        if not f.parent.is_dir():
-            f.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                os.chmod(f.parent, 0o700)  # the folder this call made holds the key: its owner's only
-            except OSError:
-                pass
+        f.parent.mkdir(mode=0o700, parents=True, exist_ok=True)  # the folder this call makes holds the key: its owner's only
         fd, tmp = tempfile.mkstemp(prefix=".gate.key.", dir=str(f.parent))  # readable by its owner only
         try:
             with os.fdopen(fd, "w") as h:
@@ -3581,7 +3576,8 @@ def upgrade(root, src, apply=False, core_only=False):
         if os.name != "nt":  # a copy has no executable bit of its own, and git skips a hook without one
             for p in target_files:
                 if runs_as_program(p) and (root / p).is_file() and _no_symlink_under(root, root / p):
-                    os.chmod(root / p, 0o755)
+                    mode = (root / p).stat().st_mode
+                    os.chmod(root / p, mode | (mode & 0o444) >> 2)  # whoever may read it may run it
         if settings_will_merge:
             write_lf(sp, json.dumps(merged_s, indent=2) + "\n")
         if claude_will_merge:
@@ -4338,9 +4334,9 @@ def trust(root, accept=False):
         try:
             have = [l.strip() for l in read(store).splitlines() if l.strip()] if store.is_file() else []
             have = [x for x in have if x != want and x not in marks.values()] + list(marks.values()) + [want]
+            store.parent.mkdir(mode=0o700, parents=True, exist_ok=True)  # its owner's only, from the start
             write_lf(store, "\n".join(have[-400:]) + "\n")  # the newest last; old approvals of this repository stay valid
             try:
-                os.chmod(store.parent, 0o700)
                 os.chmod(store, 0o600)
             except OSError:
                 pass

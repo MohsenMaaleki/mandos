@@ -114,7 +114,7 @@ re-running the gate when the tree changed; under `"no_box"` the leader runs it f
   Claude Code hook. The log is a local file, so this catches a slip, not a leader set on skipping it.
 - `trust` reports a new, changed or deleted instruction or command file at every session start and in `doctor`, and
   until you approve it (`trust --accept`) the gate, `box.sh`, `verify` and `second-opinion` refuse to run
-  (`gate.sh --check` and `box.sh build|check|status|rm|gc` don't ask; `FACTORY_UNLOCK=1`, the leader's setup
+  (only `box.sh status|rm|gc` don't ask, and `gate.sh --check` asks when there is a box; `FACTORY_UNLOCK=1`, the leader's setup
   switch, skips the check in the gate and the box). The approval is signed
   with your gate key and kept outside git, so a `trust.json` that came with a clone or a pull approves nothing. Read
   what it lists in a repository you cloned before you approve it.
@@ -589,7 +589,7 @@ The steps in short; `kit/INSTALL.md` in the mandos repository has them in full, 
    verbose), `REVIEW.md` for what "broken" means in this repo, and `.worktreeinclude` for any other untracked file
    the tests need.
 2b. The box (required unless the human sets `"no_box": "<reason>"`; needs Docker running): `"box": "node"` or `"python"` in `.factory.json` (step 5),
-   `box_copy_in` for gitignored files the tests need, then `bash scripts/box.sh build` (the install and a first
+   `box_copy_in` for gitignored files the tests need, then `FACTORY_UNLOCK=1 bash scripts/box.sh build` (the install and a first
    `box.sh run "pnpm test"` come in step 6). Another stack: copy a Dockerfile in `scripts/box/`, keep the `LABEL` line and a
    non-root user, pin the base image by tag and digest.
 3. Nothing to add to `.gitignore` or `.gitattributes`: the gate makes `.tasks/` ignore itself and the kit brings its
@@ -609,7 +609,7 @@ The steps in short; `kit/INSTALL.md` in the mandos repository has them in full, 
 6. With a box, install first, so `--check` and `doctor` see the box's own tools (ruff, mypy, pytest, local-bin
    tools): `FACTORY_UNLOCK=1 bash scripts/box.sh install` (the command files are approved only in 6c, and the box
    refuses to run before that). Existing project: patch production deps until `scripts/gate.deps.cmd` passes. Then
-   `bash scripts/gate.sh --check` (lists missing tools, here and in the box) and the adoption gate `FACTORY_UNLOCK=1 bash scripts/gate.sh init`.
+   `FACTORY_UNLOCK=1 bash scripts/gate.sh --check` (lists missing tools, here and in the box) and the adoption gate `FACTORY_UNLOCK=1 bash scripts/gate.sh init`.
 6b. Security reviews: `claude plugin marketplace add trilwu/secskills`, then `claude plugin install secskills-core@secskills-marketplace`, if you don't have it,
    read its five review skills once (reviewing-code-changes, auditing-code-for-vulnerabilities, auditing-supply-chain,
    reviewing-cryptography, securing-ai-systems), then `python scripts/factory.py skills --accept`. Repeat when

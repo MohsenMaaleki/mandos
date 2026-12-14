@@ -2504,7 +2504,18 @@ echo '{"gate_attempts": 3, "no_box": "selftest", "verify_cmd": "echo verified", 
 FACTORY_UNLOCK=1 bash scripts/gate.sh init >/dev/null && git add -A && git commit -qm "chore: kit" || bad "trust repo commit"
 o="$(bash scripts/gate.sh T01 2>&1)"; rc=$?; case "$rc|$(echo "$o" | tail -1)" in "3|GATE=ERROR mode=task task=T01 rc=3 class=trust"*) ok ;; *) bad "the gate before any approval: $rc $(echo "$o" | tail -1)";; esac
 o="$(FACTORY_UNLOCK=1 bash scripts/gate.sh T01 2>&1 | tail -1)"; case "$o" in GATE=PASS*) ok ;; *) bad "FACTORY_UNLOCK=1 should skip the trust check: $o";; esac
+# build and check build the image from the repo's Dockerfile: asked before anything else, so this needs no Docker
+for c in build check install "run true"; do
+  # shellcheck disable=SC2086
+  o="$(bash scripts/box.sh $c 2>&1)"; rc=$?; case "$rc|$(echo "$o" | tail -1)" in "3|BOX=ERROR TRUST:"*) ok ;; *) bad "box.sh $c before any approval: $rc $(echo "$o" | tail -1)";; esac
+done
+o="$(FACTORY_UNLOCK=1 bash scripts/box.sh build 2>&1 | tail -1)"; case "$o" in "BOX=ERROR no \"box\""*) ok ;; *) bad "FACTORY_UNLOCK=1 should skip the trust check of box.sh build: $o";; esac
 fa trust --accept >/dev/null; o="$(fa trust | tail -1)"; case "$o" in TRUST=OK*) ok ;; *) bad "trust after accept: $o";; esac
+o="$(bash scripts/box.sh build 2>&1 | tail -1)"; case "$o" in "BOX=ERROR no \"box\""*) ok ;; *) bad "box.sh build after trust --accept: $o";; esac
+if [ "$("$PYC" -I -c 'import os; print(os.name)' | tr -d '\r')" != nt ]; then   # the approvals are their owner's only
+  o="$("$PYC" -I -B -c 'import os,sys; print(" ".join(oct(os.stat(p).st_mode & 0o777) for p in sys.argv[1:]))' "$FACTORY_LOCK_DIR/trust" "$FACTORY_LOCK_DIR"/trust/*.sig)"
+  case "$o" in "0o700 0o600"*) ok ;; *) bad "the approvals should be readable by their owner only: $o";; esac
+else echo "SKIP approval folder permissions (Windows has no such modes)"; fi
 "$PYC" -I -B -c 'import json,sys; d=json.load(open(".factory/trust.json")); sys.exit(0 if "scripts/gate.sh" in d["kit"] and "scripts/gate.cmd" in d["files"] and ".factory.json" in d["files"] else 1)' && ok || bad "trust.json should list the kit's own files apart: $(cat .factory/trust.json)"
 [ -n "$(ls "$FACTORY_LOCK_DIR"/trust/*.sig 2>/dev/null)" ] && ! grep -rq "$(head -c 20 "$FACTORY_LOCK_DIR/gate.key")" .factory/ && ok || bad "the approval should be signed outside the repository"
 o="$(bash scripts/gate.sh T01 2>&1 | tail -1)"; case "$o" in GATE=PASS*) ok ;; *) bad "the gate after trust --accept: $o";; esac

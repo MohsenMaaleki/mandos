@@ -1,7 +1,7 @@
 {
  "kit": "mandos",
  "version": "0.1.0",
- "tested_with": "2.1.346",
+ "tested_with": "2.1.347",
  "editable": [
   "scripts/gate.cmd",
   "scripts/gate.full.cmd",
@@ -108,9 +108,9 @@
   "scripts/adb.sh": "ae4756d05c8a5782e79905c04d3c84e04124593817afa667c8081462d5cd4e50",
   "scripts/box/node.Dockerfile": "42f021519ecf76ba1cb528fa1580f415c17b9cc57b75de313a983578b3aabc6c",
   "scripts/box/python.Dockerfile": "1102089726e2cdf6abf645c0db25511604894f43df3760e7181f556580345d17",
-  "scripts/box.sh": "49441278dda9cecd74ceb6e7c98dfb0357a5de38bd3c3b73190a638d9b7f61f5",
+  "scripts/box.sh": "47e73895a06370f7a6fdaf422e3ce00679cd739775f63b4d52d3150293a4a9f8",
   "scripts/device.sh": "9d0db462ee98611b2a34b793be19756a0925a6d43c5fe84a6cfa72996aa3af51",
-  "scripts/factory.py": "30a49d0431a7c0549e0d992ff9b7c99794c16cf25a1cf15d53a251f4fbe230dc",
+  "scripts/factory.py": "1c0886e53e7c01d3dfc8a1c41cca94da9190ba3862923f89756664f4ad267b15",
   "scripts/gate.cmd": "d7a4e33fde9c85eb2a20f81c37d94745ce74c9d1e816bc08639ae582b0ff41ed",
   "scripts/gate.deps.cmd": "ccb4c1df133580cd9fdc58a12e48031fbad3126415ad6af9b990ecbb6b3b1b20",
   "scripts/gate.full.cmd": "0e3639298de8f4420eb00209d4d66c593cbc1b1f150edbda0ec2df5a7b74dc6a",
@@ -118,7 +118,7 @@
   "scripts/gate.sh": "451c67f18212d93332dea6d64fd116b1f0722221837c32761c633dd10329789d",
   "scripts/hook.sh": "1bd8d4ed0292c7c7955a9b46113de299449f2a99221ea69b93f25488d1436707",
   "scripts/launch-leader.sh": "cd9d013040b7ba420dd2d80b294a8464f947e2c12ddb9a1a95c0f60ef9bbecd5",
-  "scripts/selftest.sh": "16be8a445c716a5a929e2d1f2c5fd703c3e448a750537f5ee7dc64d13768c284",
+  "scripts/selftest.sh": "431777ce45dc260d2894fef9b6df395dc261354d988f908d2e3145618b8af120",
   "scripts/verify.cmd": "fadf4ee3006d9e1fe203925a076db82e603d48a77162796698f2299e21beb31b",
   "scripts/web.sh": "e6d94cc57be7eecb071a8ef7a7cf46b213e0bc497ae9592825176904c4766a0f"
  },
