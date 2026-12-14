@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Block commits that didn't pass the gate; skip re-running when the staged tree is exactly the stamped one.
+# .githooks/pre-merge-commit is an identical copy of .githooks/pre-commit.
+# husky repos: have .husky/pre-commit (and pre-merge-commit) run `bash .githooks/pre-commit`.
+set -uo pipefail
+ROOT="$(git rev-parse --show-toplevel)"; cd "$ROOT" || exit 1
+TREE="$(git write-tree)"
+# The two functions below are the ones in scripts/gate.sh, word for word (scripts/selftest.sh compares them).
+sha256_hex() {  # stdin -> 64 hex characters; fails when this machine has no SHA-256 tool
+  local h="" c
+  if command -v sha256sum >/dev/null 2>&1; then h="$(sha256sum)"
+  elif command -v shasum >/dev/null 2>&1; then h="$(shasum -a 256)"
+  else for c in python3 python py; do
+      command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys; sys.exit(sys.version_info < (3,9))' >/dev/null 2>&1 </dev/null || continue
+      h="$("$c" -I -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')"; break
+    done
+  fi
+  h="${h:0:64}"
+  [[ "$h" =~ ^[0-9a-f]{64}$ ]] || return 1
+  printf '%s\n' "$h"
+}
+hmac_hex() {  # hmac_hex <key>: RFC 2104 HMAC-SHA256 of stdin, the same value as Python's hmac. The key never goes on a command line
+  local LC_ALL=C k="$1" h="" b="" i ip="" op="" inner
+  if [ ${#k} -gt 64 ]; then h="$(printf '%s' "$k" | sha256_hex)" || return 1
+  else for ((i = 0; i < ${#k}; i++)); do printf -v b '%02x' "'${k:i:1}"; h="$h$b"; done; fi
+  while [ ${#h} -lt 128 ]; do h="${h}00"; done
+  for ((i = 0; i < 128; i += 2)); do
+    printf -v b '\\x%02x' $(( 0x${h:i:2} ^ 0x36 )); ip="$ip$b"; printf -v b '\\x%02x' $(( 0x${h:i:2} ^ 0x5c )); op="$op$b"
+  done
+  inner="$( { printf '%b' "$ip"; cat; } | sha256_hex )" || return 1
+  h=""; for ((i = 0; i < 64; i += 2)); do h="$h\\x${inner:i:2}"; done
+  printf '%b' "$op$h" | sha256_hex
+}
+# A stamp counts only for this exact tree and only with a valid signature (the key is outside the repository).
+if [ -f .tasks/.gate-pass ]; then
+  read -r S_TREE S_ID S_MODE S_MAC S_REST < .tasks/.gate-pass || true
+  K="$(tr -d '\r\n' < "${FACTORY_LOCK_DIR:-${HOME:-.}/.factory}/gate.key" 2>/dev/null)"
+  if [ -n "$K" ] && [ "${S_TREE:-}" = "$TREE" ] && [ ${#S_MAC} -eq 64 ] && [ -z "${S_REST:-}" ]; then
+    MAC="$(printf '%s %s %s' "$S_TREE" "$S_ID" "$S_MODE" | hmac_hex "$K")" && [ "$MAC" = "$S_MAC" ] && exit 0
+  fi
+fi
+# An approval-lock-only commit made by `factory.py trust --accept` / `skills --accept` (they set FACTORY_UNLOCK=1) changes no code: no gate.
+STAGED="$(git diff --cached --name-only)"
+if [ "${FACTORY_UNLOCK:-}" = 1 ] && [ -n "$STAGED" ] && ! echo "$STAGED" | grep -qvxE '\.factory/(trust|skills)\.json'; then
+  echo "pre-commit: approval lock only; no gate needed"; exit 0
+fi
+# Observe mode, for a repo that just got the kit: `"gate_observe_until": "YYYY-MM-DD"` in the COMMITTED .factory.json, at
+# most 31 days ahead. Until that day a commit the gate would block goes through and is logged in .tasks/observe.md.
+# `factory.py doctor` warns while it is on, and CI blocks as always.
+observe() {  # observe "<why it would be blocked>": 0 = let it through (logged), 1 = block as usual
+  local until today limit
+  until="$(git show HEAD:.factory.json 2>/dev/null | grep -oE '"gate_observe_until"[[:space:]]*:[[:space:]]*"[0-9]{4}-[0-9]{2}-[0-9]{2}"' | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}')"
+  [ -n "$until" ] || return 1
+  today="$(date +%F)"; limit="$(date -d '+31 days' +%F 2>/dev/null || date -v+31d +%F 2>/dev/null)"
+  [ -n "$limit" ] || return 1
+  [[ "$until" < "$today" || "$until" > "$limit" ]] && return 1
+  mkdir -p .tasks; printf -- '- %s would block: %s\n' "$(date '+%F %H:%M')" "$1" >> .tasks/observe.md
+  echo "pre-commit: OBSERVE MODE until $until. This commit would have been blocked ($1); it goes through and is logged in .tasks/observe.md"
+  return 0
+}
+# The gate tests the working tree; the commit records the index. They must match.
+git diff --quiet || { observe "unstaged changes" && exit 0; echo "pre-commit: unstaged changes; stage everything (git add -A) or stash first"; exit 1; }
+if [ -n "$(git ls-files --others --exclude-standard)" ]; then
+  observe "untracked files" && exit 0
+  echo "pre-commit: untracked files would be tested but not committed; git add -A or gitignore them"; exit 1
+fi
+[ -f scripts/gate.sh ] || { echo "pre-commit: scripts/gate.sh missing; commit blocked"; exit 1; }
+echo "pre-commit: tree not gate-stamped; running the gate..."
+OUT="$(bash scripts/gate.sh precommit)" && { printf '%s\n' "$OUT"; exit 0; }
+printf '%s\n' "$OUT"
+observe "$(printf '%s\n' "$OUT" | tail -n 1 | cut -c1-200)" && exit 0
+echo "pre-commit: gate FAILED; commit blocked"; exit 1

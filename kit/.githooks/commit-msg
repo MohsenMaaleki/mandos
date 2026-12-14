@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# 1. Reject attribution trailers and session links (ordinary mentions like "docs: update CLAUDE.md" are fine).
+# 2. A commit that adds a scanner suppression (nosemgrep, gitleaks:allow, ...) in code or config must say
+#    `suppression: <exploitable|not reachable|false positive> <reason>` in its message: the leader writes
+#    that only after triage. Prose (*.md), hooks, gate scripts, .claude/ and CI are not scanned.
+# 3. A commit carrying a task ID whose recorded review (.tasks/reviews.log) is VOID is blocked across every harness.
+# husky repos: .husky/commit-msg should run `bash .githooks/commit-msg "$1"`.
+set -uo pipefail
+MSG_FILE="${1:?usage: commit-msg <message file>}"
+BODY="$(grep -v '^#' "$MSG_FILE" || true)"
+PAT='^(co-authored-by|claude-session|generated-by):|^signed-off-by:[[:space:]]*(claude|codex|gemini|cursor)([^[:alnum:]]|$)|generated with \[?(claude|codex|openai|gemini|cursor|copilot)|noreply@(anthropic|openai|cursor)\.com|claude\.ai/code/'
+if grep -qiE "$PAT" <<< "$BODY"; then
+  echo "commit-msg: attribution trailer or session link found; remove it:"
+  grep -niE "$PAT" <<< "$BODY"
+  exit 1
+fi
+# the same scan as scripts/gate.sh (and the CI workflow): flags, excluded paths and pattern
+SUPP="$(git diff --cached -U0 --text --no-ext-diff --no-textconv -- . ':(exclude)*.md' ':(exclude).githooks' ':(exclude).husky' ':(exclude).claude' ':(exclude)scripts/gate.sh' ':(exclude)scripts/gate.cmd' ':(exclude)scripts/gate.full.cmd' ':(exclude)scripts/gate.deps.cmd' ':(exclude)scripts/box.sh' ':(exclude).github' ':(exclude)docs' 2>/dev/null | grep -E '^\+' | grep -Ev '^\+\+\+' | grep -iE '(#|//|/\*|<!--|--)[[:space:]]*(nosem\b|nosemgrep|nosec\b|noqa:[[:space:]]*[SB][0-9]|ruff:[[:space:]]*noqa|gitleaks:allow|semgrep-ignore|bandit:[[:space:]]*skip|eslint-disable([[:space:]]*\*/|[[:space:]]*$|.*(security|no-eval|no-implied-eval|no-new-func))|pragma[[:space:]]+warning[[:space:]]+disable[[:space:]]+(SCS|CA[35])|@SuppressWarnings\("security)' | head -3)"
+if [ -n "$SUPP" ] && ! grep -qi 'suppression:' <<< "$BODY"; then
+  echo "$SUPP"
+  echo "commit-msg: this commit adds a scanner suppression. Only the leader adds one, after triage, and the"
+  echo "message must contain 'suppression: <exploitable|not reachable|false positive> <reason>'."
+  exit 1
+fi
+if [ "${FACTORY_UNLOCK:-0}" != "1" ] && [ -f .tasks/reviews.log ] && [ -f scripts/factory.py ]; then
+  for _py in python3 python py; do
+    if command -v "$_py" >/dev/null 2>&1 && "$_py" -c 'import sys; sys.exit(sys.version_info < (3,9))' >/dev/null 2>&1; then
+      REV="$("$_py" -I scripts/factory.py check-commit "$MSG_FILE" 2>&1)"
+      if [ $? -ne 0 ]; then
+        printf '%s\n' "$REV"
+        echo "commit-msg: review no longer covers this code (run the re-check above first)."
+        exit 1
+      fi
+      break
+    fi
+  done
+fi
+exit 0

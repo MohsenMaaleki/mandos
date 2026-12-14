@@ -1,0 +1,54 @@
+name: ci
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  kit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Kit files match the manifest
+        run: python3 kit/scripts/factory.py manifest --check
+      - name: Template workflow is valid YAML
+        run: python3 -c "import sys, yaml; yaml.safe_load(open('kit/.github/workflows/factory-gate.yml'))"
+      - name: The mods' manifests and the marketplace file are valid JSON
+        run: python3 -c "import json; [json.load(open(f)) for f in ('.claude-plugin/marketplace.json', 'mods/question-timeout/.claude-plugin/plugin.json', 'mods/question-timeout/hooks/hooks.json', 'mods/next-step/.claude-plugin/plugin.json', 'mods/next-step/hooks/hooks.json')]"
+      - name: Nothing personal (the word list is a repository secret, never in the repo)
+        env:
+          DENYLIST: ${{ secrets.MANDOS_DENYLIST }}
+        run: |
+          if [ -z "$DENYLIST" ]; then echo "no MANDOS_DENYLIST secret: skipped"; exit 0; fi
+          # a secret pasted from Windows carries \r: a word that ends in one matches no line
+          printf '%s\n' "$DENYLIST" | tr -d '\r' | grep -v '^#' | grep . > /tmp/deny || true
+          found=0
+          if [ -s /tmp/deny ] && grep -rIEil -f /tmp/deny --exclude-dir=.git --exclude=LICENSE . ; then found=1; fi
+          rm -f /tmp/deny   # the list never outlives the step
+          if [ $found = 1 ]; then echo "personal words found in the files above"; exit 1; fi
+          echo "clean"
+      - name: Secret scan (pinned and checksummed)
+        env:
+          GITLEAKS_VERSION: "8.30.1"
+          GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+        run: |
+          curl -sSfL -o /tmp/gl.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  /tmp/gl.tgz" | sha256sum -c -
+          tar -xzf /tmp/gl.tgz -C /tmp gitleaks
+          /tmp/gitleaks detect --no-git --source . --redact --no-banner
+      - name: The Python box image builds, and its audit tool runs
+        run: |
+          docker build -q -f kit/scripts/box/python.Dockerfile -t mandos-box-python-ci kit/scripts/box
+          docker run --rm --network none mandos-box-python-ci pip-audit --version
+      - name: The Node box image builds, and runs as its own user
+        run: |
+          docker build -q -f kit/scripts/box/node.Dockerfile -t mandos-box-node-ci kit/scripts/box
+          docker run --rm --network none mandos-box-node-ci sh -c 'set -e; node --version; for t in npm pnpm yarn; do command -v "$t"; done; test "$(id -u)" = 1000'
+      - name: "Selftest, including the box part (Docker is available on the runner)"
+        run: |
+          git config --global user.email ci@example.com
+          git config --global user.name ci
+          bash kit/scripts/selftest.sh

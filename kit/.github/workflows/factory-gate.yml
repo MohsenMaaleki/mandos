@@ -1,0 +1,212 @@
+# Factory gate in CI: the same checks as the local gate, the dependency audit, SAST on the PR's new findings, a suppression
+# policy, and an SBOM on every release tag. The one layer nobody (human or agent) can skip. Copy to .github/workflows/.
+# Every action is pinned to a commit, every downloaded binary to a version and a checksum, and the pip tools (semgrep,
+# pip-audit, ruff, mypy, pytest) to exact versions below: bump them deliberately. A version your own requirements install wins.
+# A pull request is judged by the BASE branch's gate commands (scripts/gate*.cmd), so it can't soften its own checks; the
+# `gate-change-approved` label, which only a maintainer can set, runs the pull request's own commands instead. An approval
+# label counts only in the run that adding it starts (a maintainer acting on the commits there now): a later push runs
+# without it, so remove the label and add it again to approve the new commits. Adding either label approves both checks.
+# What a workflow can't do for itself: GitHub runs a pull request's own copy of this file. Protect `.github/` and
+# `scripts/` with a branch ruleset or CODEOWNERS review, so a change to them needs a person.
+name: factory-gate
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: factory-gate-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+  SEMGREP_VERSION: "1.181.1"
+  PIP_AUDIT_VERSION: "2.10.1"
+  RUFF_VERSION: "0.17.6"
+  MYPY_VERSION: "2.4.1"
+  PYTEST_VERSION: "9.2.0"
+  SYFT_VERSION: "1.55.0"
+  SYFT_SHA256: "bb65249542db5fedeeb4d3f9b018b75e7264dbfbbb10486f044581a92f90490d"
+jobs:
+  gate:
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Merge blockers (open findings, an unchecked BLOCKER in the pull request's description)
+        if: github.event_name == 'pull_request'
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          # the description is read when the run starts: after ticking a blocker, push or re-run this job
+          fail=0
+          if [ -f .factory/findings.md ] && grep -nE '^[[:space:]]*[-*][[:space:]]*\[ \]' .factory/findings.md; then
+            echo "::error file=.factory/findings.md::open findings: fix them, or the human accepts them ([~]), before the merge"; fail=1
+          fi
+          if printf '%s\n' "$BODY" | grep -nE '^[[:space:]]*[-*][[:space:]]*\[ \][[:space:]]*(MERGE-)?BLOCKER:'; then
+            echo "::error::the description has an unchecked BLOCKER item: resolve it and tick it"; fail=1
+          fi
+          exit $fail
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: hashFiles('package.json') != ''
+        with: { node-version: 22 }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.12' }
+      - name: Toolchain (pinned and checksummed; edit for your stack)
+        timeout-minutes: 5
+        run: |
+          # Isolate semgrep in its own venv so a Python repo's requirements.txt cannot overwrite semgrep's deps (e.g. opentelemetry)
+          python -m venv "$RUNNER_TEMP/semgrep-venv"
+          "$RUNNER_TEMP/semgrep-venv/bin/pip" install "semgrep==${SEMGREP_VERSION}"
+          sudo ln -sf "$RUNNER_TEMP/semgrep-venv/bin/semgrep" /usr/local/bin/semgrep
+          curl -sSfL -o /tmp/gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tgz" | sha256sum -c -
+          sudo tar -xzf /tmp/gitleaks.tgz -C /usr/local/bin gitleaks
+          if [ -f pnpm-lock.yaml ] || [ -f yarn.lock ]; then corepack enable; fi
+      - name: Install deps
+        timeout-minutes: 10
+        run: |
+          if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile
+          elif [ -f package-lock.json ]; then npm ci
+          elif [ -f yarn.lock ]; then
+            # Yarn 2 and later (.yarnrc.yml) call the frozen install --immutable
+            if [ -f .yarnrc.yml ]; then yarn install --immutable; else yarn install --frozen-lockfile; fi
+          fi
+          PYREPO=0
+          if [ -f requirements.txt ]; then
+            PYREPO=1; pip install -r requirements.txt
+            if [ -f requirements-dev.txt ]; then pip install -r requirements-dev.txt; fi
+          elif [ -f pyproject.toml ] && grep -qE '^\[(project|build-system|tool\.poetry)\]' pyproject.toml; then
+            # a package without requirements.txt: itself, plus its `dev` extra (pip only warns when there is none)
+            PYREPO=1; pip install -e ".[dev]"
+          fi
+          if [ $PYREPO = 1 ]; then
+            for tool in "pip-audit==${PIP_AUDIT_VERSION}" "ruff==${RUFF_VERSION}" "mypy==${MYPY_VERSION}" "pytest==${PYTEST_VERSION}"; do
+              command -v "${tool%%==*}" >/dev/null 2>&1 || pip install "$tool"
+            done
+          fi
+      - name: Secrets in the new commits
+        env:
+          FROM: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # the push's first new commit onward; after a force-push (or a new branch) `before` is gone: the whole history
+          if [ -n "$FROM" ] && git cat-file -e "$FROM^{commit}" 2>/dev/null; then
+            gitleaks git --log-opts="$FROM..HEAD" --redact --no-banner .
+          else
+            gitleaks git --redact --no-banner .
+          fi
+      - name: Gate commands (a pull request is judged by the base branch's commands, not its own)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          ADDED: ${{ github.event.action == 'labeled' && github.event.label.name || '' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/gate"
+          OWN=0
+          case "$ADDED" in gate-change-approved|suppression-approved)
+            printf '%s' "$LABELS" | jq -e 'index("gate-change-approved")' >/dev/null && OWN=1 ;; esac
+          for f in gate.cmd gate.deps.cmd gate.full.cmd; do
+            if [ -n "$BASE" ] && [ $OWN = 0 ] && git cat-file -e "$BASE:scripts/$f" 2>/dev/null; then
+              git show "$BASE:scripts/$f" > "$RUNNER_TEMP/gate/$f"
+              cmp -s "$RUNNER_TEMP/gate/$f" "scripts/$f" || echo "::warning file=scripts/$f::This pull request changes scripts/$f. CI ran the base branch's version; a maintainer adds the gate-change-approved label to run the new one."
+            else
+              cp "scripts/$f" "$RUNNER_TEMP/gate/$f" 2>/dev/null || : > "$RUNNER_TEMP/gate/$f"
+            fi
+          done
+          if [ -n "$BASE" ]; then
+            CH="$(git diff --name-only "$BASE"..HEAD -- .github/workflows scripts/gate.sh scripts/box.sh scripts/box .githooks | tr '\n' ' ')"
+            [ -z "$CH" ] || echo "::warning::This pull request changes the checks themselves ($CH). CI can't judge those files: read them by hand."
+            # The commands come from the base branch, but what they run is set in the pull request: a test runner's own settings.
+            CF="$(git diff --name-only "$BASE"..HEAD -- ':(glob)**/jest.config.*' ':(glob)**/vitest.config.*' ':(glob)**/vite.config.*' ':(glob)**/playwright.config.*' \
+                ':(glob)**/pytest.ini' ':(glob)**/tox.ini' ':(glob)**/conftest.py' ':(glob)**/setup.cfg' ':(glob)**/.eslintrc*' ':(glob)**/eslint.config.*' \
+                ':(glob)**/tsconfig*.json' ':(glob)**/.mocharc*' ':(glob)**/babel.config.*' | tr '\n' ' ')"
+            # grep reads the whole diff (no -q): with pipefail, a grep that leaves at its first match ends git with SIGPIPE on a large diff
+            git diff -U0 "$BASE"..HEAD -- ':(glob)**/package.json' ':(glob)**/pyproject.toml' | grep -E '^[+-][^+-].*("(test|lint|typecheck|check|build)[^"]*"[[:space:]]*:|\[tool\.(pytest|ruff|mypy))' >/dev/null && CF="$CF package scripts or tool settings"
+            [ -z "${CF// /}" ] || echo "::warning::This pull request changes what the checks run ($CF): test, lint or type-check settings. A softer setting passes the same command, so read these changes by hand."
+          fi
+      - name: Dependency check (scripts/gate.deps.cmd)
+        timeout-minutes: 5
+        run: |
+          # `|| true`: a file with no command line (missing, empty, comments only) reaches the warning below, not a pipefail abort
+          DEPS="$({ grep -vE '^[[:space:]]*(#|$)' "$RUNNER_TEMP/gate/gate.deps.cmd" || true; } | head -1 | tr -d '\r')"
+          if [ -n "$DEPS" ]; then echo "$DEPS"; bash -c "$DEPS"; else echo "::warning::scripts/gate.deps.cmd is empty: no dependency check"; fi
+      - name: Per-task gate command (minus the local staged-only secret scan)
+        timeout-minutes: 15
+        run: |
+          CMD="$({ grep -vE '^[[:space:]]*(#|$)' "$RUNNER_TEMP/gate/gate.cmd" || true; } | head -1 | tr -d '\r')"
+          if [ -z "${CMD//[[:space:]]/}" ]; then
+            echo "::error file=scripts/gate.cmd::scripts/gate.cmd has no command (missing, empty or comments only): nothing would be checked"; exit 1
+          fi
+          # Cap high Jest --maxWorkers values to 2 on GitHub runners to avoid OOM kills (exit 143)
+          CMD="$(printf '%s\n' "$CMD" | sed -E 's/^gitleaks[^&]*&&[[:space:]]*//; s/--maxWorkers=([3-9]|[1-9][0-9]+)/--maxWorkers=2/g')"
+          echo "$CMD"; bash -c "$CMD"
+      - name: SAST on new findings only
+        timeout-minutes: 10
+        env:
+          GATE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # new findings only, against the base; after a force-push `before` is gone: against the previous commit
+          B="$GATE_BASE"; git cat-file -e "$B^{commit}" 2>/dev/null || B="$(git rev-parse -q --verify HEAD~1 || true)"
+          if [ -n "$B" ]; then semgrep scan --config p/default --error --metrics=off --baseline-commit "$B" .
+          else semgrep scan --config p/default --error --metrics=off .; fi
+      - name: Suppression policy (a suppression needs the suppression-approved label)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          ADDED: ${{ github.event.action == 'labeled' && github.event.label.name || '' }}
+        run: |
+          # the same scan as scripts/gate.sh and .githooks/commit-msg: flags, excluded paths and pattern
+          SUPP="$(git diff -U0 --text --no-ext-diff --no-textconv "$BASE"..HEAD -- . ':(exclude)*.md' ':(exclude).githooks' ':(exclude).husky' ':(exclude).claude' ':(exclude)scripts/gate.sh' ':(exclude)scripts/gate.cmd' ':(exclude)scripts/gate.full.cmd' ':(exclude)scripts/gate.deps.cmd' ':(exclude)scripts/box.sh' ':(exclude).github' ':(exclude)docs' | grep -E '^\+' | grep -Ev '^\+\+\+' | grep -iE '(#|//|/\*|<!--|--)[[:space:]]*(nosem\b|nosemgrep|nosec\b|noqa:[[:space:]]*[SB][0-9]|ruff:[[:space:]]*noqa|gitleaks:allow|semgrep-ignore|bandit:[[:space:]]*skip|eslint-disable([[:space:]]*\*/|[[:space:]]*$|.*(security|no-eval|no-implied-eval|no-new-func))|pragma[[:space:]]+warning[[:space:]]+disable[[:space:]]+(SCS|CA[35])|@SuppressWarnings\("security)' | head -5 || true)"
+          if [ -n "$SUPP" ]; then
+            echo "$SUPP"
+            OK=0
+            case "$ADDED" in gate-change-approved|suppression-approved)
+              printf '%s' "$LABELS" | jq -e 'index("suppression-approved")' >/dev/null && OK=1 ;; esac
+            [ $OK = 1 ] || { echo "::error::scanner suppression: a maintainer adds the suppression-approved label (again after each push)"; exit 1; }
+          fi
+      - name: Feature-end build (slow checks, minus semgrep which ran above)
+        timeout-minutes: 15
+        env:
+          GATE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # gate.full.cmd may read $GATE_BASE; after a force-push `before` is gone: the previous commit
+          git cat-file -e "$GATE_BASE^{commit}" 2>/dev/null || GATE_BASE="$(git rev-parse -q --verify HEAD~1 || git rev-parse HEAD)"
+          export GATE_BASE
+          # every `&&` segment but the ones that start semgrep, wherever they stand (also when semgrep is all there is)
+          # (`VAR=value` and `env` in front of a command are not its name: `SEMGREP_SEND_METRICS=off semgrep ...` is semgrep too)
+          FULL="$({ grep -vE '^[[:space:]]*(#|$)' "$RUNNER_TEMP/gate/gate.full.cmd" || true; } | head -1 | tr -d '\r' \
+            | python3 -c 'import re, sys; s = [x.strip() for x in sys.stdin.read().split("&&")]; print(" && ".join(x for x in s if x and re.sub(r"^((env|[A-Za-z_][A-Za-z0-9_]*=[^ ]*) +)+", "", x).split()[0].rsplit("/", 1)[-1] != "semgrep"))')"
+          if [ -n "$FULL" ]; then echo "$FULL"; bash -c "$FULL"; fi
+  sbom:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - name: Syft (pinned and checksummed)
+        run: |
+          curl -sSfL -o /tmp/syft.tgz "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          echo "${SYFT_SHA256}  /tmp/syft.tgz" | sha256sum -c -
+          sudo tar -xzf /tmp/syft.tgz -C /usr/local/bin syft
+      - name: SBOM for this release (every package that ships, with versions and licences)
+        id: sbom
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          # a tag like `v1.0/rc1` is neither a file name nor an artifact name as it stands
+          NAME="sbom-${REF_NAME//[^A-Za-z0-9._-]/-}"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          syft scan dir:. -o "spdx-json=$NAME.spdx.json" -o table
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.sbom.outputs.name }}
+          path: sbom-*.spdx.json
+          retention-days: 90

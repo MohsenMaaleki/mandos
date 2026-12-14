@@ -1,0 +1,17 @@
+{
+  "name": "mandos",
+  "description": "Add-ons for the mandos agent build kit.",
+  "owner": { "name": "mandos" },
+  "plugins": [
+    {
+      "name": "question-timeout",
+      "source": "./mods/question-timeout",
+      "description": "Closes an unanswered question dialog after the project's question_timeout_min, so a mandos build never waits for someone who is away."
+    },
+    {
+      "name": "next-step",
+      "source": "./mods/next-step",
+      "description": "A row of buttons above the prompt with the next step of a mandos build: the reply the leader asked for, or the command that fits the project's state."
+    }
+  ]
+}

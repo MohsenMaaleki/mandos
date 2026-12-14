@@ -1,0 +1,6 @@
+{
+  "name": "question-timeout",
+  "version": "0.1.0",
+  "description": "Closes an unanswered question dialog after the project's question_timeout_min, so a mandos build never waits for someone who is away.",
+  "license": "MIT"
+}

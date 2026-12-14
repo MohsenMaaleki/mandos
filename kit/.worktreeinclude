@@ -1,0 +1,7 @@
+# Claude Code copies these local-only (gitignored) files into every worktree it creates for a builder.
+# Add the untracked files your tests need (e.g. apps/api/.env). Patterns, not files: nothing here is committed data.
+.tasks/*.md
+.tasks/.gitignore
+.factory.json
+.env
+.env.local
