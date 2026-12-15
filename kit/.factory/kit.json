@@ -110,7 +110,7 @@
   "scripts/box/python.Dockerfile": "1102089726e2cdf6abf645c0db25511604894f43df3760e7181f556580345d17",
   "scripts/box.sh": "47e73895a06370f7a6fdaf422e3ce00679cd739775f63b4d52d3150293a4a9f8",
   "scripts/device.sh": "9d0db462ee98611b2a34b793be19756a0925a6d43c5fe84a6cfa72996aa3af51",
-  "scripts/factory.py": "cb71b4a9c083d385c9e3ede361187d1eadf36143e2664e2997b08f319f82594f",
+  "scripts/factory.py": "92d7e30a26ab090d2439681e485cfed220b4fa1656da22db8bbdb1b00f83f8b8",
   "scripts/gate.cmd": "d7a4e33fde9c85eb2a20f81c37d94745ce74c9d1e816bc08639ae582b0ff41ed",
   "scripts/gate.deps.cmd": "ccb4c1df133580cd9fdc58a12e48031fbad3126415ad6af9b990ecbb6b3b1b20",
   "scripts/gate.full.cmd": "0e3639298de8f4420eb00209d4d66c593cbc1b1f150edbda0ec2df5a7b74dc6a",
@@ -118,7 +118,7 @@
   "scripts/gate.sh": "451c67f18212d93332dea6d64fd116b1f0722221837c32761c633dd10329789d",
   "scripts/hook.sh": "1bd8d4ed0292c7c7955a9b46113de299449f2a99221ea69b93f25488d1436707",
   "scripts/launch-leader.sh": "cd9d013040b7ba420dd2d80b294a8464f947e2c12ddb9a1a95c0f60ef9bbecd5",
-  "scripts/selftest.sh": "8e9eef219992fe71e9a30eb2ea4f80d6b89fd3497f3188f38fa4032287def0ef",
+  "scripts/selftest.sh": "924bfb29914b1c71ede66aa6b39a4e1e71c7fb828fe990257ac2184687ddabe5",
   "scripts/verify.cmd": "fadf4ee3006d9e1fe203925a076db82e603d48a77162796698f2299e21beb31b",
   "scripts/web.sh": "e6d94cc57be7eecb071a8ef7a7cf46b213e0bc497ae9592825176904c4766a0f"
  },
