@@ -2084,6 +2084,14 @@ denied  "$(pre 0 Bash '{"command":"K=/c/Users/me/mandos/kit; echo x > $K/scripts
 denied  "$(pre 0 Bash '{"command":"grep x C:/Users/me/mandos/kit/REVIEW.md > notes.txt"}')" "a kit command writing anywhere but /dev/null or temp"
 denied  "$(pre 0 Bash '{"command":"cat /opt/m/kit/x > /tmp/../opt/m/kit/scripts/gate.sh"}')" "a temp redirect that climbs out with .."
 allowed "$(pre 0 Bash '{"command":"grep -n x /opt/m/kit/scripts/factory.py 2>&1 | head"}')" "reading the kit with 2>&1"
+denied  "$(pre 0 Bash '{"command":"echo x;>/opt/m/kit/scripts/gate.sh"}')" "a redirect glued to ; is still a redirect"
+denied  "$(pre 0 Bash '{"command":"echo x >& /opt/m/kit/scripts/gate.sh"}')" ">& to a file is a redirect"
+denied  "$(pre 0 Bash '{"command":"exec 3<> /opt/m/kit/scripts/gate.sh"}')" "<> opens the kit file for writing"
+denied  "$(pre 0 Bash '{"command":"echo x > /opt/m/k'"''"'it/scripts/gate.sh"}')" "quotes inside the kit path"
+denied  "$(pre 0 Bash '{"command":"echo x > /opt/m/ki?/scripts/gate.sh"}')" "a glob that expands to the kit"
+denied  "$(pre 0 Bash '{"command":"D=kit; echo x > /opt/m/$D/scripts/gate.sh"}')" "a variable inside an outside path"
+denied  "$(pre 0 Bash '{"command":"cd /opt/m && echo x > kit/scripts/gate.sh"}')" "cd out of the repository, then a relative write"
+allowed "$(pre 0 Bash '{"command":"grep -r x src/* > notes.txt"}')" "an ordinary repo command with a glob and a redirect"
 # Leader may write/edit direct .md files in Claude Code's built-in Plan Mode folder (<CLAUDE_CONFIG_DIR>/plans/*.md); subagents and all other ~/.claude paths stay denied
 CFG_DIR="/opt/external/fake-claude"
 if command -v cygpath >/dev/null 2>&1; then CFG_DIR="C:/opt/external/fake-claude"; fi

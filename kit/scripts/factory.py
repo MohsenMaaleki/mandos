@@ -2321,46 +2321,101 @@ def thrash_check(root, agent_id, rel, tool, ti):
 
 def leader_external_kit_block(root, cmd):
     """Block a target-repo leader from mutating an external kit repository via Bash (e.g. running `factory.py manifest`
-    on the kit folder or editing `.../kit/scripts/...` with sed/cp/redirect). Log a kit note instead."""
+    on the kit folder or editing `.../kit/scripts/...` with sed/cp/redirect). Log a kit note instead.
+    Best effort: a text check can't see every way a shell builds a path, so it refuses whatever it can't read plainly."""
     if not cmd or (root / "kit" / ".factory" / "kit.json").is_file():
         return None  # inside the kit repo itself, manifest and kit edits are allowed
     if re.search(r"(?:^|[\s;&|(`])(?:python3?|py)\s+[^\n;&|]*factory\.py\s+manifest\b", cmd, re.I):
         return ("Never run `factory.py manifest` on an external kit folder from inside a target repository; "
                 "log a kit note (`python scripts/factory.py kit-notes add`) instead.")
+    words = shell_words(cmd)
     norm_cmd = cmd.replace("\\", "/")
-    # Any path component named `kit` (a variable that holds the kit folder is named where it is set, `K=/x/kit`).
-    if not re.search(r"/kit(?![\w.\-])", norm_cmd, re.I):
+    raw_kit = bool(re.search(r"/kit(?![\w.\-])", norm_cmd, re.I))
+    if words is None:  # unbalanced quotes: the words can't be known, so judge the raw text, failing closed
+        if raw_kit or re.search(r"[*?\[$`]", cmd):
+            if ">" in cmd or re.search(r"(?:^|[\s;&|(`])(?:sed|perl|tee|cp|mv|rm|ln|dd|truncate|install|touch)\b", norm_cmd):
+                return ("Never edit files inside an external kit repository from a target repo (this command can't be split into "
+                        "words, so the guard can't tell where it writes); log a kit note (`python scripts/factory.py kit-notes add`).")
         return None
-    mut = re.search(r"(?:^|[\s;&|(`])(sed\s+[^\n;&|]*-i|perl\s+[^\n;&|]*-i|tee|cp|mv|rm|ln|dd|truncate|install|touch)(?![\w.\-])", norm_cmd)
-    what = f"`{mut.group(1).split()[0]}`" if mut else kit_unsafe_redirect(cmd)
+    if not (raw_kit or any(kit_suspect_word(w, words[i - 1] if i else "") for i, w in enumerate(words))):
+        return None
+    what = kit_mutator(words) or kit_unsafe_redirect(words)
     if what:
-        return (f"Never edit files inside an external kit repository from a target repo (this command names a kit path and has {what}). "
-                "Reading the kit is allowed in a command that writes nowhere but /dev/null or the temp dir; "
+        return (f"Never edit files inside an external kit repository from a target repo (this command can reach the kit and has {what}). "
+                "Reading the kit is allowed in a command that writes nowhere but /dev/null or the temp dir, with plain paths "
+                "(no globs, variables or quotes inside a path); "
                 "log a kit note (`python scripts/factory.py kit-notes add`) and fix the kit in its own repo.")
     return None
 
 
-def kit_unsafe_redirect(cmd):
-    """The first redirect in cmd whose target is not plainly harmless (/dev/null, a file descriptor, the temp dir), as text
-    for a refusal; None when every redirect is harmless. The command is split the way a shell splits words, so quotes and
-    `\\ ` don't hide a target; a target built from a variable, a `$(...)` or a `..` is never harmless. Unparseable: refuse."""
+SHELL_OPS = set(";&|()<>")
+
+
+def shell_words(cmd):
+    """cmd split the way a shell splits words (quotes and `\\ ` removed), operators as their own tokens; None when it can't be."""
     import shlex
     try:
         lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
         lex.whitespace_split = True
-        toks = list(lex)
+        return list(lex)
     except ValueError:
-        return "a command the guard can't split into words" if ">" in cmd else None
+        return None
+
+
+def kit_suspect_word(w, prev=""):
+    """True when a shell word may name the kit folder: a path component `kit`, or one a glob would expand to `kit`, in a path
+    that reaches out of the repository (absolute, `~`, `..`, a variable); a variable set to such a value; a variable, `$(...)`
+    or backtick inside such a path; or any folder a `cd`/`pushd` moves to outside the repository."""
+    if "=" in w and re.match(r"^[A-Za-z_]\w*=", w):
+        w = w.split("=", 1)[1]
+        out = True  # an assignment's value is a path to be used later
+    else:
+        out = False
+    t = norm(w)
+    comps = [c for c in t.split("/") if c]
+    reaches = out or bool(re.match(r"^(?:[A-Za-z]:/|/|~|\$)", t)) or ".." in comps
+    if not reaches:
+        return False
+    if prev in ("cd", "pushd"):
+        return True
+    for i, c in enumerate(comps):
+        lc = c.lower()
+        if lc == "kit" or (re.search(r"[*?\[]", c) and fnmatch.fnmatchcase("kit", lc)):
+            return True
+        if i > 0 and ("$" in c or "`" in c):
+            return True
+    return False
+
+
+KIT_MUTATORS = {"tee", "cp", "mv", "rm", "ln", "dd", "truncate", "install", "touch", "rsync", "chmod", "patch"}
+
+
+def kit_mutator(words):
+    """The first program in words that writes files (by its name after any folder, or sed/perl with an in-place flag)."""
+    inplace = any(re.match(r"^-[A-Za-z]*i", x) or x.startswith("--in-place") for x in words)
+    for x in words:
+        name = re.sub(r"\.exe$", "", norm(x).rsplit("/", 1)[-1].lower())
+        if name in KIT_MUTATORS or (name in ("sed", "perl") and inplace):
+            return f"`{name}`"
+    return None
+
+
+def kit_unsafe_redirect(words):
+    """The first redirect in words whose target is not plainly harmless (/dev/null, a file descriptor, the temp dir), as text
+    for a refusal; None when every redirect is harmless. An operator token may hold several operators (`;>`, `>&`, `<>`):
+    any token with `>` in it is a redirect. A target built from a variable, a `$(...)`, a glob or a `..` is never harmless."""
     tmp = norm(os.path.realpath(tempfile.gettempdir())).lower().rstrip("/") + "/"
-    for i, tk in enumerate(toks):
-        if not re.fullmatch(r"&?>>?\|?", tk):
-            continue  # `>&` (2>&1, >&2) and `<` don't write a file
-        tgt = toks[i + 1] if i + 1 < len(toks) else ""
+    for i, tk in enumerate(words):
+        if ">" not in tk or not set(tk) <= SHELL_OPS:
+            continue
+        tgt = words[i + 1] if i + 1 < len(words) else ""
+        if tk.endswith("&") and re.fullmatch(r"\d+|-", tgt):
+            continue  # 2>&1, >&2, >&-: a file descriptor, not a file
         t = norm(tgt)
         low = t.lower()
         if low in ("/dev/null", "nul", "/dev/stdout", "/dev/stderr"):
             continue
-        if ("$" not in t and "`" not in t and "/../" not in t + "/" and "/kit" not in low
+        if (not re.search(r"[$`*?\[{]", t) and "/../" not in t + "/" and "/kit" not in low
                 and (low.startswith("/tmp/") or low.startswith(tmp))):
             continue
         return f"a redirect to `{tgt or '?'}`"
