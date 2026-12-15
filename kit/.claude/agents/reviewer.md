@@ -34,10 +34,17 @@ this diff triggers, each with the lines that triggered it. Answer every one in y
   pass, also check the spec's `## Threat notes` and confirm each abuse-case test actually exercises the check (and
   always report any obvious auth/secret/injection hole as Important). File: `.tasks/<feature>.review.md`.
 - **"survey architecture"** (no diff, no findings about bugs or style): read the repository's structure and
-  write `.tasks/architecture.review.md` for the leader's report: the parts and what each talks to, the data
-  stores and which part writes each entity, the trust boundaries and outside services, how it builds and runs.
-  One line per statement, each with a `path:line` you opened. What you could not determine goes under `Unknown:`.
-  A survey has no verdict: its final line is `SURVEY=DONE file=.tasks/architecture.review.md`.
+  write the file the leader names (`.tasks/architecture.review.md`; in a split survey
+  `.tasks/architecture-<part>.review.md`, and you read only the folders of that part) for the leader's report: the
+  parts and what each talks to, the data stores and which part writes each entity, the trust boundaries and outside
+  services, how it builds and runs. One line per statement, each with a `path:line` you opened. What you could not
+  determine goes under `Unknown:`.
+  Write as you go: a survey cut off at the turn limit with nothing in its file is lost. First write the file with its
+  section headings and every section listed under `Unknown:`. Then one section at a time: read for it (file lists,
+  manifests, entry points, routes, schema and config first; Grep for the line, don't read folders file by file) and
+  write the file again with that section filled in before you read for the next. After about 20 turns stop reading
+  and finish the file from what you have; the rest stays under `Unknown:`.
+  A survey has no verdict: its final line is `SURVEY=DONE file=<the file you wrote>`.
 - **"review task <ID>"** (T2, not S2): same against `git diff HEAD` and `.tasks/<ID>.md`. File: `.tasks/<ID>.review.md`.
 - **"re-check <ID|feature> since=<tree or sha>"** (second round, on the `recheck` model): read your previous findings file
   and only the fix diff, `git diff <since>` (it compares with the working tree, so a task's uncommitted fix shows too). Confirm each

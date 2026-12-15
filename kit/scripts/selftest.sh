@@ -107,6 +107,14 @@ mkdir -p "$TW/.tasks"; echo "- api: src/api.ts:1" > "$TW/.tasks/architecture.rev
 allowed "$(hb 'SURVEY=DONE file=.tasks/architecture.review.md' reviewer)" "an architecture survey ends with SURVEY=DONE, not a verdict"
 denied  "$(hb 'SURVEY=DONE file=.tasks/nothing.review.md' reviewer)" "a survey line naming a file that doesn't exist"
 rm -f "$TW/.tasks/architecture.review.md"
+# a split survey: one file per part, named so the guard's `.review.md` rule accepts it
+echo "- api: src/api.ts:1" > "$TW/.tasks/architecture-api.review.md"
+allowed "$(hb 'SURVEY=DONE file=.tasks/architecture-api.review.md' reviewer)" "a split survey's part file ends with SURVEY=DONE"
+allowed "$(pre 1 Write "{\"file_path\":\"$TW/.tasks/architecture-api.review.md\",\"content\":\"x\"}" reviewer)" "a reviewer writes its part of a split survey"
+denied  "$(pre 1 Write "{\"file_path\":\"$TW/.tasks/architecture.review.api.md\",\"content\":\"x\"}" reviewer)" "a survey file whose name doesn't end in .review.md"
+rm -f "$TW/.tasks/architecture-api.review.md"
+grep -q 'architecture-<part>.review.md' "$PLUG/.claude/agents/reviewer.md" && grep -q 'Write as you go' "$PLUG/.claude/agents/reviewer.md" \
+  && grep -q 'architecture-<part>.review.md' "$PLUG/.claude/skills/factory-architecture/SKILL.md" && ok || bad "the survey must write as it goes and name its split files"
 echo x > README2.md
 denied  "$(hb 'GATE=PASS files=2 deviations=none task=T01')" "change outside Owns rejected"
 rm README2.md
@@ -2065,6 +2073,17 @@ denied  "$(pre 0 Edit '{"file_path":"/opt/external/mandos/kit/scripts/gate.sh","
 denied  "$(pre 0 Bash '{"command":"python C:/Users/me/Desktop/mandos/kit/scripts/factory.py manifest"}')" "leader cannot rebuild external kit manifest"
 denied  "$(pre 0 Bash '{"command":"sed -i s/a/b/ C:/Users/me/Desktop/mandos/kit/scripts/gate.sh"}')" "leader cannot sed-edit external kit file"
 allowed "$(pre 0 Bash '{"command":"python C:/Users/me/Desktop/mandos/kit/scripts/factory.py upgrade C:/Users/me/Desktop/mandos/kit --apply"}')" "leader can still run read-only upgrade from external kit"
+# reading the kit is not editing it: only a redirect whose target is in the kit counts, not `2>/dev/null` beside a kit path
+allowed "$(pre 0 Bash '{"command":"grep -n maxTurns .claude/agents/*.md C:/Users/me/Desktop/mandos/kit/.claude/agents/*.md 2>/dev/null"}')" "leader greps an external kit with stderr to /dev/null"
+allowed "$(pre 0 Bash '{"command":"grep -c hook C:/Users/me/Desktop/mandos/kit/scripts/factory.py > /tmp/n.txt"}')" "leader reads an external kit into a temp file"
+denied  "$(pre 0 Bash '{"command":"echo x >> C:/Users/me/Desktop/mandos/kit/scripts/gate.sh"}')" "leader cannot redirect into an external kit file"
+denied  "$(pre 0 Bash '{"command":"echo x > \"C:/Users/me/My Docs/mandos/kit/scripts/gate.sh\""}')" "leader cannot redirect into a quoted external kit path with a space"
+denied  "$(pre 0 Bash '{"command":"cp scripts/gate.sh /opt/external/mandos/kit/scripts/gate.sh"}')" "leader cannot copy into an external kit"
+denied  "$(pre 0 Bash '{"command":"echo x > /c/Users/me/My\\\\ Docs/mandos/kit/scripts/gate.sh"}')" "leader cannot hide a kit redirect behind a backslash-space"
+denied  "$(pre 0 Bash '{"command":"K=/c/Users/me/mandos/kit; echo x > $K/scripts/gate.sh"}')" "leader cannot hide a kit redirect behind a variable"
+denied  "$(pre 0 Bash '{"command":"grep x C:/Users/me/mandos/kit/REVIEW.md > notes.txt"}')" "a kit command writing anywhere but /dev/null or temp"
+denied  "$(pre 0 Bash '{"command":"cat /opt/m/kit/x > /tmp/../opt/m/kit/scripts/gate.sh"}')" "a temp redirect that climbs out with .."
+allowed "$(pre 0 Bash '{"command":"grep -n x /opt/m/kit/scripts/factory.py 2>&1 | head"}')" "reading the kit with 2>&1"
 # Leader may write/edit direct .md files in Claude Code's built-in Plan Mode folder (<CLAUDE_CONFIG_DIR>/plans/*.md); subagents and all other ~/.claude paths stay denied
 CFG_DIR="/opt/external/fake-claude"
 if command -v cygpath >/dev/null 2>&1; then CFG_DIR="C:/opt/external/fake-claude"; fi
@@ -2080,7 +2099,25 @@ denied  "$(CLAUDE_CONFIG_DIR="$CFG_DIR" pre 0 Write "{\"file_path\":\"$CFG_DIR/p
 denied  "$(CLAUDE_CONFIG_DIR="$CFG_DIR" pre 0 Write "{\"file_path\":\"$CFG_DIR/plans/../settings.json\",\"content\":\"{}\"}")" "leader cannot traverse out of plans/ to settings.json"
 denied  "$(CLAUDE_CONFIG_DIR="$CFG_DIR" pre 0 Write "{\"file_path\":\"$CFG_DIR/settings.json\",\"content\":\"{}\"}")" "leader cannot write ~/.claude/settings.json"
 denied  "$(CLAUDE_CONFIG_DIR="$CFG_DIR" pre 0 Write "{\"file_path\":\"$CFG_DIR/CLAUDE.md\",\"content\":\"x\"}")" "leader cannot write ~/.claude/CLAUDE.md"
-denied  "$(CLAUDE_CONFIG_DIR="$CFG_DIR" pre 0 Write "{\"file_path\":\"$CFG_DIR/projects/p/memory/MEMORY.md\",\"content\":\"x\"}")" "leader cannot write ~/.claude/projects auto-memory"
+denied  "$(CLAUDE_CONFIG_DIR="$CFG_DIR" pre 0 Write "{\"file_path\":\"$CFG_DIR/projects/p/memory/MEMORY.md\",\"content\":\"x\"}")" "leader cannot write another project's auto-memory"
+# its own repository's auto-memory folder: closed until the human approves `memory --allow` (kept in the per-user folder), then
+# open to the leader for direct .md files only, never to an agent
+MEM_DIR="$CFG_DIR/projects/$("$PYC" -I -B -c 'import os, re, sys; print(re.sub("[^A-Za-z0-9]", "-", os.path.realpath(sys.argv[1]).replace(chr(92), "/").rstrip("/")))' "$TW")"
+denied  "$(CLAUDE_CONFIG_DIR="$CFG_DIR" pre 0 Write "{\"file_path\":\"$MEM_DIR/memory/MEMORY.md\",\"content\":\"x\"}")" "leader cannot write its auto-memory before the human allows it"
+out="$(cd "$T" && "$PYC" -I -B "$PLUG/scripts/factory.py" memory x --allow | tail -1)"; case "$out" in MEMORY=ERROR*) ok ;; *) bad "memory --allow in another form: $out";; esac
+out="$(cd "$T" && "$PYC" -I -B "$PLUG/scripts/factory.py" memory --allow | tail -1)"; case "$out" in MEMORY=ALLOWED*) ok ;; *) bad "memory --allow: $out";; esac
+grep -q 'memory --allow' "$PLUG/.claude/settings.factory.json" && ok || bad "memory --allow needs an ask rule"
+allowed "$(CLAUDE_CONFIG_DIR="$CFG_DIR" pre 0 Write "{\"file_path\":\"$MEM_DIR/memory/MEMORY.md\",\"content\":\"x\"}")" "leader writes this repository's auto-memory index"
+allowed "$(CLAUDE_CONFIG_DIR="$CFG_DIR" pre 0 Edit "{\"file_path\":\"$MEM_DIR/memory/feedback-survey.md\",\"old_string\":\"a\",\"new_string\":\"b\"}")" "leader edits a memory file of this repository"
+denied  "$(CLAUDE_CONFIG_DIR="$CFG_DIR" pre 1 Write "{\"file_path\":\"$MEM_DIR/memory/MEMORY.md\",\"content\":\"x\"}")" "subagent cannot write the auto-memory"
+denied  "$(CLAUDE_CONFIG_DIR="$CFG_DIR" pre 0 Write "{\"file_path\":\"$MEM_DIR/memory/sub/x.md\",\"content\":\"x\"}")" "leader cannot write a subfolder of the auto-memory"
+denied  "$(CLAUDE_CONFIG_DIR="$CFG_DIR" pre 0 Write "{\"file_path\":\"$MEM_DIR/memory/run.sh\",\"content\":\"x\"}")" "leader cannot write a non-markdown file in the auto-memory"
+denied  "$(CLAUDE_CONFIG_DIR="$CFG_DIR" pre 0 Write "{\"file_path\":\"$MEM_DIR/session.md\",\"content\":\"x\"}")" "leader cannot write beside the memory folder"
+denied  "$(CLAUDE_CONFIG_DIR="$CFG_DIR" pre 0 Write "{\"file_path\":\"$MEM_DIR/memory/../../p/memory/x.md\",\"content\":\"x\"}")" "leader cannot traverse from its memory folder to another project's"
+denied  "$(CLAUDE_CONFIG_DIR="$CFG_DIR" pre 0 Write "{\"file_path\":\"$MEM_DIR-x/memory/x.md\",\"content\":\"x\"}")" "leader cannot write a memory folder whose name only starts like its own"
+out="$(cd "$T" && "$PYC" -I -B "$PLUG/scripts/factory.py" memory --deny | tail -1)"; case "$out" in MEMORY=CLOSED*) ok ;; *) bad "memory --deny: $out";; esac
+denied  "$(CLAUDE_CONFIG_DIR="$CFG_DIR" pre 0 Write "{\"file_path\":\"$MEM_DIR/memory/MEMORY.md\",\"content\":\"x\"}")" "leader cannot write its auto-memory after memory --deny"
+denied  "$(pre 1 Bash '{"command":"python scripts/factory.py memory --allow"}')" "an agent cannot open the memory folder"
 denied  "$(CLAUDE_CONFIG_DIR="$CFG_DIR" pre 0 NotebookEdit "{\"notebook_path\":\"$CFG_DIR/plans/nb.ipynb\",\"new_source\":\"x\"}")" "leader cannot NotebookEdit under plans/"
 
 # merge-full-cmd deduplicates repeated test runners while preserving non-overlapping ship commands

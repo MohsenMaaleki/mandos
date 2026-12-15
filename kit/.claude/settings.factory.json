@@ -76,6 +76,7 @@
       "Bash(python3 scripts/factory.py dirs)", "Bash(python3 scripts/factory.py dirs --*)", "Bash(git status*)",
       "Bash(git diff*)", "Bash(git log*)", "Bash(git add *)", "Bash(git commit -m *)", "Bash(git restore *)" ],
     "ask": [ "Bash(python scripts/factory.py trust --accept*)", "Bash(python3 scripts/factory.py trust --accept*)",
+      "Bash(python scripts/factory.py memory --allow*)", "Bash(python3 scripts/factory.py memory --allow*)", "Bash(py scripts/factory.py memory --allow*)",
       "Bash(python scripts/factory.py skills --accept*)", "Bash(python3 scripts/factory.py skills --accept*)",
       "Bash(python scripts/factory.py export *)", "Bash(python3 scripts/factory.py export *)",
       "Bash(python scripts/factory.py upgrade * --apply*)", "Bash(python3 scripts/factory.py upgrade * --apply*)",

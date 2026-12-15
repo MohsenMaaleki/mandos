@@ -2328,10 +2328,42 @@ def leader_external_kit_block(root, cmd):
         return ("Never run `factory.py manifest` on an external kit folder from inside a target repository; "
                 "log a kit note (`python scripts/factory.py kit-notes add`) instead.")
     norm_cmd = cmd.replace("\\", "/")
-    mut = re.search(r"(?:^|[\s;&|(`])(?:sed\s+[^\n;&|]*-i|tee\b|cp\b|mv\b|rm\b)|>>?\s*['\"]?(?:[A-Za-z]:/|/)", norm_cmd)
-    if mut and re.search(r"(?:[A-Za-z]:/|/)[^\s'\"`;&|<>]+/kit/(?:scripts/|\.factory/|\.claude/|\.githooks/|\.github/)", norm_cmd, re.I):
-        return ("Never edit files inside an external kit repository from a target repo; "
+    # Any path component named `kit` (a variable that holds the kit folder is named where it is set, `K=/x/kit`).
+    if not re.search(r"/kit(?![\w.\-])", norm_cmd, re.I):
+        return None
+    mut = re.search(r"(?:^|[\s;&|(`])(sed\s+[^\n;&|]*-i|perl\s+[^\n;&|]*-i|tee|cp|mv|rm|ln|dd|truncate|install|touch)(?![\w.\-])", norm_cmd)
+    what = f"`{mut.group(1).split()[0]}`" if mut else kit_unsafe_redirect(cmd)
+    if what:
+        return (f"Never edit files inside an external kit repository from a target repo (this command names a kit path and has {what}). "
+                "Reading the kit is allowed in a command that writes nowhere but /dev/null or the temp dir; "
                 "log a kit note (`python scripts/factory.py kit-notes add`) and fix the kit in its own repo.")
+    return None
+
+
+def kit_unsafe_redirect(cmd):
+    """The first redirect in cmd whose target is not plainly harmless (/dev/null, a file descriptor, the temp dir), as text
+    for a refusal; None when every redirect is harmless. The command is split the way a shell splits words, so quotes and
+    `\\ ` don't hide a target; a target built from a variable, a `$(...)` or a `..` is never harmless. Unparseable: refuse."""
+    import shlex
+    try:
+        lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        toks = list(lex)
+    except ValueError:
+        return "a command the guard can't split into words" if ">" in cmd else None
+    tmp = norm(os.path.realpath(tempfile.gettempdir())).lower().rstrip("/") + "/"
+    for i, tk in enumerate(toks):
+        if not re.fullmatch(r"&?>>?\|?", tk):
+            continue  # `>&` (2>&1, >&2) and `<` don't write a file
+        tgt = toks[i + 1] if i + 1 < len(toks) else ""
+        t = norm(tgt)
+        low = t.lower()
+        if low in ("/dev/null", "nul", "/dev/stdout", "/dev/stderr"):
+            continue
+        if ("$" not in t and "`" not in t and "/../" not in t + "/" and "/kit" not in low
+                and (low.startswith("/tmp/") or low.startswith(tmp))):
+            continue
+        return f"a redirect to `{tgt or '?'}`"
     return None
 
 
@@ -2343,6 +2375,58 @@ def leader_plan_file(abs_path):
         return False
     rest = low_a[len(low_p):]
     return len(rest) > 3 and "/" not in rest and rest.endswith(".md") and rest == rest.rstrip(". ") and ":" not in rest
+
+
+FOLD_CASE = os.name == "nt" or sys.platform == "darwin"  # where the file system ignores case, so must a path compare
+
+
+def memory_folder_name(root):
+    """Claude Code's auto-memory folder name for this checkout: its path, each character that is not a letter or digit as `-`."""
+    return re.sub(r"[^A-Za-z0-9]", "-", norm(os.path.realpath(str(root))).rstrip("/"))
+
+
+def memory_store(root):
+    """The per-user switch (outside every repository, like a trust approval) that opens this checkout's memory folder."""
+    import hashlib
+    return lock_dir() / "memory" / (hashlib.sha256(memory_folder_name(root).encode("utf-8")).hexdigest()[:32] + ".on")
+
+
+def memory_allowed(root):
+    try:
+        return memory_store(root).read_text(encoding="utf-8").strip() == memory_folder_name(root)
+    except OSError:
+        return False
+
+
+def memory_cmd(root, argv):
+    """`memory` shows the switch; `memory --allow` (the ask rule: the human's yes) opens this checkout's Claude Code
+    memory folder to the leader; `memory --deny` closes it."""
+    p, name = memory_store(root), memory_folder_name(root)
+    if argv == ["memory", "--allow"]:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        write_lf(p, name + "\n")
+        return f"MEMORY=ALLOWED folder={name}", 0
+    if argv == ["memory", "--deny"]:
+        p.unlink(missing_ok=True)
+        return f"MEMORY=CLOSED folder={name}", 0
+    if len(argv) > 1:
+        return "MEMORY=ERROR use exactly `python scripts/factory.py memory --allow` (the human approves) or `memory --deny`", 2
+    return f"MEMORY={'ALLOWED' if memory_allowed(root) else 'CLOSED'} folder={name}", 0
+
+
+def leader_memory_file(root, abs_path):
+    """True when abs_path (already realpath-normalized) is a direct `.md` file in Claude Code's auto-memory folder of
+    this checkout (`<claude_home>/projects/<memory_folder_name>/memory/`) and the human opened it (`memory --allow`).
+    That folder is loaded into every later session, so it stays closed by default. Another project's stays closed."""
+    if not memory_allowed(root):
+        return False
+    home = norm(os.path.realpath(os.path.expanduser(str(claude_home())))).rstrip("/")
+    want = home + "/projects/" + memory_folder_name(root) + "/memory/"
+    a, w = (abs_path.lower(), want.lower()) if FOLD_CASE else (abs_path, want)
+    if not a.startswith(w):
+        return False
+    name = abs_path[len(want):]
+    return len(name) > 3 and "/" not in name and name.lower().endswith(".md") and name == name.rstrip(". ") and ":" not in name
 
 
 AGENT_KEY = re.compile(r'"agent_id"\s*:\s*(?:"[^"]|[-0-9\[{t])')  # the key with a value; inside a text its quotes are escaped
@@ -2412,10 +2496,13 @@ def hook(name):
                                "(writes under .tasks/ are still allowed).")
             elif rel.startswith("OUTSIDE:"):
                 tmp = norm(os.path.realpath(tempfile.gettempdir())).lower().rstrip("/") + "/"
-                plan_ok = not agent and not bad_win_path and tool in ("Edit", "Write") and leader_plan_file(rel[8:])
+                plan_ok = (not agent and not bad_win_path and tool in ("Edit", "Write")
+                           and (leader_plan_file(rel[8:]) or leader_memory_file(root, rel[8:])))
                 if not (rel[8:].lower().startswith(tmp) or rel[8:].startswith("/tmp/") or plan_ok):
                     who = "Agents" if agent else "This session"
-                    out = deny(f"{who} may write inside this repository (or the temp dir) only, not {rel[8:]} "
+                    where = "the temp dir" if agent else ("the temp dir, a Plan Mode file, this repository's Claude memory folder "
+                                                          "once the human approves `python scripts/factory.py memory --allow`")
+                    out = deny(f"{who} may write inside this repository (or {where}) only, not {rel[8:]} "
                                "(never edit an external kit repo or another project from here; log a kit note with `factory.py kit-notes add`).")
             elif agent and low.startswith(".tasks/") and not AGENT_FILE_RE.match(rel):
                 out = deny(f"Agents write only their own files in .tasks/ ({AGENT_FILES_TEXT}), not {rel}.")
@@ -7295,7 +7382,7 @@ def main(argv):
                "evidence", "commit-protected", "review-stats", "review-eval", "cost-trend", "probe-approve", "invariants",
                "review-status", "second-opinion", "verify", "checks", "dirs", "baseline", "branch", "denials", "telemetry",
                "check-owns", "check-commit", "adapter", "log-session", "merge-full-cmd", "decisions", "kit-notes", "tidy",
-               "challenge-eval", "architecture", "versions") and not root:
+               "challenge-eval", "architecture", "versions", "memory") and not root:
         print(f"{cmd.upper()}=ERROR not in a factory repo (no .factory.json here or above)")
         return 3
     if cmd == "doctor":
@@ -7412,6 +7499,8 @@ def main(argv):
         msg, rc = commit_protected(root, argv[1] if len(argv) > 1 and not argv[1].startswith("--") else "", fvals, opt(argv, "--from"))
     elif cmd == "merge-full-cmd":
         msg, rc = merge_full_cmd(root, argv[1] if len(argv) > 1 else "", argv[2] if len(argv) > 2 else "")
+    elif cmd == "memory":
+        msg, rc = memory_cmd(root, argv)
     elif cmd == "trust":
         if "--accept" in argv and argv != ["trust", "--accept"]:  # only the exact form the ask rule (the human's yes) matches
             msg, rc = "TRUST=ERROR approve with exactly `python scripts/factory.py trust --accept` (nothing before or after it)", 2

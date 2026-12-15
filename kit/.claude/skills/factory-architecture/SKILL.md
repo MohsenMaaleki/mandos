@@ -18,7 +18,15 @@ and what is wrong, so a feature doesn't build on it without knowing. Nothing in 
 2. **Survey**, read-only. One `reviewer` (model = `reviewer`): *"survey architecture. Write
    `.tasks/architecture.review.md`: the parts and what each talks to, the data stores and who writes each
    entity, the trust boundaries and outside services, how it builds and runs. Cite a file for every statement.
-   No findings about style. End with `SURVEY=DONE file=.tasks/architecture.review.md`."* A repository over ~400 source files: two reviewers in parallel, split by top folder.
+   No findings about style. Write the headings first and each section as soon as you have read for it; after about
+   20 turns stop reading and leave the rest under `Unknown:`. End with `SURVEY=DONE file=.tasks/architecture.review.md`."*
+   A repository over ~400 source files is surveyed in parts of about 250 source files or fewer, split by top folder
+   (small folders together; one large folder is one part). One reviewer per part, with the same brief plus
+   *"Your part: `<folders>`, read only these"* and the file `.tasks/architecture-<part>.review.md` in both places
+   (`<part>` in letters, digits and `-`; the guard refuses any name that doesn't end in `.review.md`).
+   A survey that returns without its `SURVEY=` line ran out of turns: send it once (SendMessage) *"stop reading and
+   finish your file from what you have read"*. An `Unknown:` item the judging needs: read those files yourself, or
+   one more reviewer on that item alone.
    Open the files it cites for anything you will put in the report: a wrong citation is dropped. At most two agents
    run at once in this skill (survey, researchers, challengers): start the next when one returns.
 3. **Judge**, yourself, through these questions. Each is asked for this project at its real size (the users and
@@ -54,6 +62,6 @@ and what is wrong, so a feature doesn't build on it without knowing. Nothing in 
    --why "..." --applies "<topics, paths>" --by human --said "<their reply>" [--sources "<links from the brief>"]`.
    A reply that names no option is not an answer: the problem stays open.
    The `[later]` ones are not asked: they are listed in the closing message, one line each.
-6. **Commit** `docs/architecture.md` and `docs/decisions.md`: `docs: architecture report`. Delete
-   `.tasks/architecture.review.md`. Close with the count of problems by kind and the closing line (`.factory/leader.md`):
+6. **Commit** `docs/architecture.md` and `docs/decisions.md`: `docs: architecture report`. Delete the survey files
+   (`.tasks/architecture.review.md`, `.tasks/architecture-*.review.md`). Close with the count of problems by kind and the closing line (`.factory/leader.md`):
    ``Next: `/factory-spec <name>` specs the fix for P1`` or the next feature.
