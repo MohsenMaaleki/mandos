@@ -110,7 +110,7 @@
   "scripts/box/python.Dockerfile": "1102089726e2cdf6abf645c0db25511604894f43df3760e7181f556580345d17",
   "scripts/box.sh": "47e73895a06370f7a6fdaf422e3ce00679cd739775f63b4d52d3150293a4a9f8",
   "scripts/device.sh": "9d0db462ee98611b2a34b793be19756a0925a6d43c5fe84a6cfa72996aa3af51",
-  "scripts/factory.py": "92d7e30a26ab090d2439681e485cfed220b4fa1656da22db8bbdb1b00f83f8b8",
+  "scripts/factory.py": "f45eb25d4795e8e45b64990dcc760d75ca1beaf3603ee8660d2058699806982f",
   "scripts/gate.cmd": "d7a4e33fde9c85eb2a20f81c37d94745ce74c9d1e816bc08639ae582b0ff41ed",
   "scripts/gate.deps.cmd": "ccb4c1df133580cd9fdc58a12e48031fbad3126415ad6af9b990ecbb6b3b1b20",
   "scripts/gate.full.cmd": "0e3639298de8f4420eb00209d4d66c593cbc1b1f150edbda0ec2df5a7b74dc6a",

@@ -2394,6 +2394,8 @@ def plain_inside(root, t, cwd_moved):
     comps = [c for c in t.split("/") if c]
     if any(fnmatch.fnmatchcase("..", c) for c in comps):
         return False
+    if re.match(r"^[A-Za-z]:", t) and os.name != "nt":
+        return False  # `C:/x` off Windows is a relative path that only looks like an outside one: never meant as a repo file
     if re.match(r"^(?:[A-Za-z]:/|/)", t):
         if re.search(r"[*?\[]", t):
             return False
