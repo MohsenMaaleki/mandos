@@ -125,7 +125,7 @@ re-running the gate when the tree changed; under `"no_box"` the leader runs it f
 ## 2. Roles
 The model of each role comes from the project's preset (`python scripts/factory.py models` prints the plan; `balanced`,
 `quality`, `economy`, and any role on its own with `"models"` in `.factory.json`). The effort is in each agent's file.
-- **Leader** (one session per feature): `/factory-spec` → `go` (`/factory-build`) → `/factory-build ship` (plus `/factory-intake` for a spec written elsewhere or with `--draft`, `/factory-fix` for small `S0` fixes `<=50` prod lines / `<=2` files, and `/factory-guardrail` to turn recurring corrections into deterministic checks). Decides and commits;
+- **Leader** (one session per feature): `/factory-spec` → `go` (`/factory-build`) → `/factory-build ship` (plus `/factory-intake` for a spec written elsewhere or with `--draft`, `/factory-fix` for small `S0` fixes `<=50` prod lines / `<=2` files, `/factory-security` for on-demand security audits, and `/factory-guardrail` to turn recurring corrections into deterministic checks). Decides and commits;
   never edits implementation code (≤20-line T0 excepted), never re-runs checks, never drives the device by hand.
 - **Builder** (`implementer`; `builder`, and `builder_risky` for T2/S2): a fresh one per task, resumed for that task's
   fix round so it keeps its context; two at once, each in its own worktree, for independent tasks: one task + tests
@@ -144,7 +144,7 @@ The model of each role comes from the project's preset (`python scripts/factory.
 - **Verifier** (the `reviewer` agent in verify mode, a fresh one): checks another reviewer's findings before anyone fixes them.
 - **Security reviewer** (`security-reviewer`, vetted security skills preloaded): S2 tasks before their commit; at ship
   when a task is S2, or the diff touches dependencies, CI or a Dockerfile, or a live probe runs (every feature with
-  `"always_security_review": true`); the milestone audit. Findings need an attack path; the ones not fixed in the fix
+  `"always_security_review": true`); on-demand audits via `/factory-security` and milestone audits. Findings need an attack path; the ones not fixed in the fix
   round go to `.factory/findings.md` and block ship.
 - **UI reviewer** (`ui-reviewer`, ship-only): when a spec has `## UI / UX` and screenshots exist
   (`.tasks/device/`, `.tasks/web/` or `.tasks/verify/<feature>/`), inspects up to 8 key screenshots against `DESIGN.md` and `/factory-ui`
@@ -192,9 +192,8 @@ device checks close them) → PR with blind spots, decisions/assumptions, and `r
 | T1 | new logic, endpoints, UI behaviour | gate; feature review + device test at ship |
 | T2 | auth, payments, migrations, concurrency, device, prod infra, runtime-only behaviour | gate + device test / you; a review before the commit when later tasks build on it (always for S2), else at ship |
 
-S0 nothing untrusted · S1 untrusted input or user data (abuse tests; the feature review at ship checks the threat notes) ·
-S2 a trust boundary (S2 ⇒ T2; threat notes; the security reviewer per task; abuse cases run against the app). Keep S2
-to the task that implements the boundary check.
+S0 nothing untrusted (internal logic, refactors, copy, styling, read-only views calling already-protected routes) · S1 untrusted input or user data using existing boundaries (abuse tests; the feature review at ship checks the threat notes, no separate `security-reviewer`) ·
+S2 **only** a task that actually implements or changes a trust boundary (S2 ⇒ T2; threat notes; the security reviewer per task; abuse cases run against the app). Keep S2 strictly to the task that implements the boundary check — use `/factory-security` for on-demand audits instead of over-tagging routine features as S2.
 
 ## 5. Device testing (any mobile OS, run by a tester agent)
 - **Check list per feature**, written by the leader at intake: `.tasks/<feature>.checks.md`, one line per UI
@@ -550,7 +549,7 @@ CLAUDE.factory.md                short 8-line shared block pasted into the repo'
 .claude/settings.factory.json    merge into .claude/settings.json (hooks, explicit allowlist, ask/deny rules, caps)
 .claude/unattended.json          for a run nobody watches: `claude --settings .claude/unattended.json` (prompts become refusals)
 .claude/agents/                  implementer.md, reviewer.md, security-reviewer.md, ui-reviewer.md, device-tester.md, web-tester.md, advisor.md, researcher.md, challenger.md
-.claude/skills/                  factory-spec, factory-intake, factory-build, factory-fix, factory-guardrail, factory-ui, factory-auto, factory-architecture
+.claude/skills/                  factory-spec, factory-intake, factory-build, factory-fix, factory-guardrail, factory-ui, factory-auto, factory-architecture, factory-security
 scripts/                         gate.sh, gate.cmd, gate.deps.cmd, gate.full.cmd, gate.model.cmd, verify.cmd,
                                  box.sh, device.sh, adb.sh, web.sh, launch-leader.sh, factory.py, hook.sh, selftest.sh
 scripts/box/                     node.Dockerfile, python.Dockerfile (pinned base images for the box)

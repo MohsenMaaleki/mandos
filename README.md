@@ -7,7 +7,7 @@
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-0.1.0-0B63CE?style=flat-square" alt="Version 0.1.0" />
+    <img src="https://img.shields.io/badge/version-0.1.1-0B63CE?style=flat-square" alt="Version 0.1.1" />
     <img src="https://img.shields.io/badge/agents-Claude%20%C2%B7%20Codex%20%C2%B7%20Gemini%20%C2%B7%20Cursor-1E293B?style=flat-square" alt="Agents: Claude, Codex, Gemini, Cursor" />
     <img src="https://img.shields.io/badge/sandbox-Docker%20%2B%20Gitleaks%20%2B%20Semgrep-0F766E?style=flat-square" alt="Sandbox: Docker + Gitleaks + Semgrep" />
     <img src="https://img.shields.io/badge/license-MIT-334155?style=flat-square" alt="License: MIT" />
@@ -107,7 +107,7 @@ Every change passes through five layers, cheapest and most deterministic first, 
 |---|---|
 | **Planning & independence** | Architecture audits, design review grounded in lockfile versions & official docs, an **advisor** that reads full project memory and parks big tradeoffs instead of patching them, a blind **challenger** arguing against hard-to-undo choices, and recorded decision tradeoffs. |
 | **Isolation & gates** | Single stamped gate (`gate.sh`), pinned non-root read-only offline Docker box (`box.sh`), read-only outside-folder mounts for local datasets/weights, atomic per-checkout locks, fail-first `--red` checks, and CI merge-blocker enforcement. |
-| **Verification & security** | Separate builder vs. reviewer contexts, finding verifier before edits, optional cross-model `second-opinion`, `## One-way doors` guard + test enforcement, `/factory-guardrail` (turn any correction into a permanent check), live API abuse probes, and reviewer evals. |
+| **Verification & security** | Separate builder vs. reviewer contexts, finding verifier before edits, optional cross-model `second-opinion`, `## One-way doors` guard + test enforcement, `/factory-security` (on-demand security audits so routine features stay fast), `/factory-guardrail` (turn any correction into a permanent check), live API abuse probes, and reviewer evals. |
 | **UI, devices & ergonomics** | `DESIGN.md` tokens, pre-build HTML visual prototypes, headless loopback Playwright checks (`web.sh` + `web-tester`), ship-only multimodal `ui-reviewer` on real screenshots, Android/iOS `device.sh`, `AGENTS.md` generator, and optional Claude Code UI mods (`question-timeout`, `next-step`). |
 
 ---
@@ -260,5 +260,5 @@ Planned for the next versions, roughly in this order:
 
 ---
 
-**Status:** Early (`0.1.0`), used daily, still evolving.  
+**Status:** Early (`0.1.1`), used daily, still evolving.  
 **License:** MIT. See [LICENSE](LICENSE).

@@ -9,7 +9,8 @@ This repository uses the **mandos** build kit. Core guarantees live in `scripts/
   live in `.claude/agents/*.md` when installed, or follow the same fresh-context separation in your harness: never review
   your own code in the same session that wrote it.
 - **Without Claude Code** (`--core-only`: Codex, Gemini CLI, Cursor): `/factory-spec`, `/factory-intake`, `/factory-build`,
-  `/factory-fix`, `/factory-guardrail` and `/factory-auto` are Claude Code skills. Without them, do the same steps by hand:
+  `/factory-fix`, `/factory-guardrail`, `/factory-security`, `/factory-architecture`, and `/factory-auto` are synced to
+  `.agents/skills/` by `adapter --write` (and follow the same steps by hand if your harness doesn't load skills):
   - Spec: write `docs/specs/<f>.md` from `docs/specs/_TEMPLATE.md`, `python scripts/factory.py lint docs/specs/<f>.md`,
     `python scripts/factory.py branch <f>`, then `Status: approved` and `BASE: <git rev-parse HEAD>` in the spec.
   - Build, per task: `python scripts/factory.py ready` / `next`, a task file `.tasks/<ID>.md` with `Owns:`, a fresh session

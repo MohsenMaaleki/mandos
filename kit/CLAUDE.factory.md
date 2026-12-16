@@ -1,5 +1,5 @@
 ## Factory (mandos)
-- **Commands:** `/factory-fix` (small `S0` fixes, `<=50` prod lines, `<=2` files) | `/factory-spec <feature>` (one pass: spec, questions, approval) -> `go` (`/factory-build`) -> `/factory-build ship` (full feature) | `/factory-intake` only for a spec written elsewhere or with `--draft`.
+- **Commands:** `/factory-fix` (small `S0` fixes, `<=50` prod lines, `<=2` files) | `/factory-spec <feature>` (one pass: spec, questions, approval) -> `go` (`/factory-build`) -> `/factory-build ship` (full feature) | `/factory-intake` only for a spec written elsewhere or with `--draft` | `/factory-architecture` (project map & design audit) | `/factory-security` (on-demand security audit).
 - **Leader vs subagents:** The leader protocol lives in `.factory/leader.md` (loaded automatically on `SessionStart`). Spawned subagents (`implementer`, `reviewer`, `security-reviewer`, `device-tester`, `web-tester`, `ui-reviewer`, `researcher`, `advisor`, `challenger`) follow their own agent files in `.claude/agents/`.
 - **Universal rules (all sessions):**
   - Keep code, comments, and test names free of kit metadata (no task IDs, spec paths, `.tasks/`, or agent names).

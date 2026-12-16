@@ -417,7 +417,8 @@ case "$tl" in *Bash*|*Write*|*Edit*|*Web*) bad "the challenger must only read: $
 grep -q "Don't invent" "$PLUG/.claude/agents/challenger.md" && grep -q 'CHALLENGE=<objection|none>' "$PLUG/.claude/agents/challenger.md" && ok || bad "the challenger must be allowed to find nothing"
 grep -q 'No folding' "$PLUG/.factory/leader.md" && grep -q 'Position first' "$PLUG/.factory/leader.md" && ok || bad ".factory/leader.md lost the independence rules"
 [ "$(wc -l < "$PLUG/CLAUDE.factory.md")" -le 20 ] && ok || bad "CLAUDE.factory.md should stay short so subagents don't load leader rules"
-[ ! -f "$PLUG/jeserac.md" ] && [ -f "$PLUG/.claude/skills/factory-fix/SKILL.md" ] && ok || bad "kit should ship factory-fix and drop jeserac.md from default installs"
+[ ! -f "$PLUG/jeserac.md" ] && [ -f "$PLUG/.claude/skills/factory-fix/SKILL.md" ] && [ -f "$PLUG/.claude/skills/factory-security/SKILL.md" ] && ok || bad "kit should ship factory-fix and factory-security and drop jeserac.md from default installs"
+grep -q 'targeted audit' "$PLUG/.claude/agents/security-reviewer.md" && ! grep -q 'box.sh audit \*' "$PLUG/.claude/skills/factory-security/SKILL.md" && ok || bad "factory-security skill and security-reviewer targeted audit mode"
 mkdir -p "$T/.factory" && cp "$PLUG/.factory/leader.md" "$T/.factory/leader.md"
 ls_out="$(hook session_state "{\"hook_event_name\":\"SessionStart\",\"source\":\"startup\",\"cwd\":\"$TW\"}")"
 case "$ls_out" in *"Factory Leader Protocol"*) ok ;; *) bad "SessionStart should load .factory/leader.md for the leader: $ls_out";; esac

@@ -34,7 +34,7 @@ run on the `reviewer` and `advisor` models from `python scripts/factory.py model
    rewriting them into the owning task's `Owns` explicitly, keeping every security/contract test (CSP, no external
    URLs, no `innerHTML`/XSS, API schemas, state logic), so the builder isn't trapped by "never weaken a test"; evidence (open every cited file; a wrong
    citation is a QUESTION); feasibility (each task buildable and testable in its `owns`; hidden shared files or
-   runtime state become reality items or a leader task); risk (trust boundary not S2? T0 that is really T1/T2?);
+   runtime state become reality items or a leader task); risk (trust boundary not S2 — or routine UI/wiring over-tagged as S2 when it is really S0/S1? T0 that is really T1/T2?);
    threat notes (abuse cases concrete, test names plausible, invariants as tests); one-way doors (any irreversible product
    action — outbound email/SMS/push, billing charge, permanent delete, public publish — must be listed under `## One-way doors`
    with a guard + test, or escalated as a sensitive QUESTION); invariants (reserve `## Invariants`

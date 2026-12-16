@@ -155,9 +155,21 @@ python scripts/factory.py commit-protected "chore: add the mandos kit" --files <
 ```
 (`git diff --cached --name-only | paste -sd,` gives the list. The user clicks yes once; it runs the gate and commits.)
 Report: kit version, stack, box image (or "no box"), the gate commands chosen, the doctor line, the selftest line,
-anything skipped and why. Then tell the human: "Run `/clear`, then `/factory-architecture` once: it writes
-docs/architecture.md, the report every later spec is written from, and asks you about the design problems that are
-hard to undo. After that, `/factory-spec <feature>` writes the first spec, or `/factory-intake
-docs/specs/<feature>.md` takes one that exists." A project with almost no code yet can skip the report.
+anything skipped and why.
+
+Then explain `/factory-architecture` clearly and ask if the human wants to run it right away (a project with almost
+no code yet can skip it):
+> **Recommended first step — `/factory-architecture` (read-only, changes no code):**
+> It surveys the codebase once, writes `docs/architecture.md` (its parts, data stores, trust boundaries, and how it
+> runs), ranks any hard-to-undo design problems, and asks you once how you want to handle the blocking ones. Every
+> future `/factory-spec` reads that report so agents design against real facts instead of guessing. (You only refresh
+> it later if `docs/architecture.md` goes stale after 60+ changed source files or 180 days.)
+>
+> Want me to run `/factory-architecture` now? *(Tip: `/clear` first gives it a fresh context window; or jump straight
+> to `/factory-spec <feature>` / `/factory-intake docs/specs/<feature>.md`.)*
+
+End with the closing line (`.factory/leader.md`):
+``Next: `/factory-architecture` maps this repo now | `/clear`, then `/factory-architecture` for a fresh context | `/factory-spec <feature>` skips straight to a feature``
+
 Research at spec time reads web pages: `WebSearch` is allowed by the merged settings, and the first fetch of a
 site asks the human once.

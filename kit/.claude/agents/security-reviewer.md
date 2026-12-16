@@ -52,7 +52,11 @@ machine. A `remote` probe reaches the project's dev deployment, that one host on
   File: `.tasks/<feature>.sec.md`.
 - **"milestone audit base=<sha>"**: the whole diff since the last milestone with the auditing skill's full method
   (threat model, taint tracing, invariants, variant analysis of each finding across the codebase), plus the
-  supply-chain skill on every dependency and CI change in that range. File: `.tasks/milestone.sec.md`.
+  supply-chain skill on every dependency and CI change in that range. File: `.tasks/milestone.sec.md` (or the `.sec.md`
+  path the leader names, e.g. `.tasks/security-audit.sec.md`).
+- **"targeted audit <paths>"** (invoked by `/factory-security <path>`): read the named paths, their entry points, and
+  `docs/architecture.md` `## Boundaries` if present; trace untrusted inputs to sinks and check authn/authz, secrets,
+  injections, and invariants. File: `.tasks/security-audit.sec.md` (or the `.sec.md` path the leader names).
 - **"re-check <ID|feature> since=<tree or sha>"** (second round, on the `recheck` model): read your previous findings file
   and only the fix diff (`git diff <since>`: it compares with the working tree, so a task's uncommitted fix shows too). Confirm each
   earlier Important finding is fixed and the fix broke nothing; nothing new on code the fix didn't touch. Overwrite

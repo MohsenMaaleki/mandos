@@ -65,9 +65,10 @@ you just authored the spec against the repo; pass `--draft` to stop before branc
   task + `--full`. Shared files (contracts, migrations, lockfiles, root config, CI) go in a leader-owned first task;
   `deps` = what a task reads; `owns` = exact paths, never shared by tasks that could run in parallel.
   Tier from what the change touches (T2: auth, payments, migrations, concurrency, device/hardware, prod infra,
-  runtime-only behaviour). Sec from what it trusts (S1: untrusted input or user data; S2: a trust boundary -
-  authn/authz, tokens, secrets, payments, uploads, shell/SQL with input, deserialization, PII, webhooks, admin,
-  cross-tenant). S2 => T2. Keep S2 to the task that implements the boundary check.
+  runtime-only behaviour). Sec from what it trusts:
+  - `S0`: no untrusted input (internal logic, refactors, copy, styling, read-only views calling already-protected endpoints).
+  - `S1`: untrusted input or user data using existing boundaries (normal form fields, UI rendering user data, validation on an existing authenticated route) — covered by `gitleaks`, `semgrep`, abuse tests, and the normal `reviewer`, without spawning `security-reviewer`.
+  - `S2`: **only** a task that actually implements or changes a trust boundary — authn/authz rules, session/token/crypto/signing, payment enforcement, webhook verification, raw SQL/shell/file-path handling with external input, uploads, cross-tenant isolation, or admin privilege checks. `S2 => T2`. Keep `S2` strictly to the single task that owns the boundary check (never mark whole UI/wiring features `S2`; run `/factory-security` on demand for broader audits).
 - **Threat notes** when any task is S1/S2: assets, entry points, boundaries, one line per S1/S2 task
   `- T02 (S2): <attack> -> <mitigation> -> <test_name>`, invariants with their tests.
 - **One-way doors** (delete if none): if the feature sends external emails/SMS/push notifications, charges/refunds money,
