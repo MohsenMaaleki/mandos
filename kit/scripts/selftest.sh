@@ -2766,7 +2766,7 @@ printf '# T01\nVERDICT: CHANGES\n## Findings (Important, blocking)\n1. bug\n' > 
 printf '# T02\nVERDICT: APPROVE\n## Findings (Important, blocking)\n' > .tasks/T02.review.md
 hb2() { printf '{"hook_event_name":"PreToolUse","cwd":"%s","agent_id":"r1","agent_type":"reviewer","tool_name":"SubagentHandback","tool_input":{"message":"%s"}}' "$TAW/a" "$1" | bash scripts/hook.sh guard; }
 hb2 "VERDICT=CHANGES findings=1 file=.tasks/T01.review.md" >/dev/null
-echo 'export const x = 2;' > src/a.ts
+echo 'export const x = 22;' > src/a.ts
 hb2 "VERDICT=CHANGES findings=1 file=.tasks/T01.review.md" >/dev/null
 hb2 "VERDICT=APPROVE findings=0 file=.tasks/T02.review.md" >/dev/null
 grep -q 'feat=feat-a' .tasks/reviews.log && ok || bad "review_note should tag rows with feat=<slug>"
@@ -2780,12 +2780,12 @@ o="$(fa review-pack T01 | tail -1)"; case "$o" in PACK=OK*) ok ;; *) bad "feat-b
 hb2 "VERDICT=CHANGES findings=1 file=.tasks/T01.review.md" >/dev/null
 o="$(fa review-status T01 | tail -1)"; case "$o" in *"rounds=1/2"*) case "$o" in *CAP_REACHED*) bad "feat-b T01 should not be at cap after 1 CHANGES: $o";; *) ok ;; esac ;; *) bad "feat-b T01 rounds after 1 CHANGES: $o";; esac
 # feature approval on feat-b covers T01 even with inline `Feature: feat-b   Spec: docs/specs/feat-b.md`
-echo 'export const x = 3;' > src/a.ts
+echo 'export const x = 333;' > src/a.ts
 printf '# feat-b\nVERDICT: APPROVE\n## Findings (Important, blocking)\n' > .tasks/feat-b.review.md
 hb2 "VERDICT=APPROVE findings=0 file=.tasks/feat-b.review.md" >/dev/null
 o="$(fa review-status T01)"; case "$o" in *"covered by .tasks/feat-b.review.md"*"REVIEW=VALID name=T01"*) ok ;; *) bad "feat-b feature approval should cover T01 with inline STATE.md: $o";; esac
 # editing code after feat-b review voids it and blocks `gh pr create` even with inline STATE.md
-echo 'export const x = 4;' > src/a.ts
+echo 'export const x = 4444;' > src/a.ts
 denied "$(printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":"gh pr create --head feat/feat-b --title x --body y"}}' "$TAW/a" | bash scripts/hook.sh guard)" "gh pr create blocked when feature review is VOID under inline STATE.md"
 # legacy untagged 4-col row for an archived task must not block a new feature
 mkdir -p .tasks/archive; echo '# old' > .tasks/archive/T09.review.md; rm -f .tasks/T09.review.md

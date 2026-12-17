@@ -31,7 +31,7 @@ export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "BOX=ERROR not a git repository"; exit 3; }
 cd "$ROOT" || exit 3
 err() { echo "BOX=ERROR $1"; exit 3; }
-# .factory.json values: loaded in ONE Python 3.9+ call (arrays may span lines), else grep on the file made one line.
+# .factory.json values: parsed in ONE Python 3.9+ call (arrays may span lines), else grep on the file made one line.
 CFGPY=""; CFG_SCALARS=""; CFG_LISTS=""; CFG_LOADED=0
 for c in python3 python py; do
   command -v "$c" >/dev/null 2>&1 || continue
@@ -72,20 +72,8 @@ sys.stdout.buffer.write("".join(out).encode("utf-8"))' 2>/dev/null)"
   fi
 done
 cfgflat() { tr '\r\n' '  ' < .factory.json 2>/dev/null; }
-cfg() {
-  if [ "$CFG_LOADED" = 1 ]; then
-    local l; while IFS= read -r l; do case "$l" in "$1"=*) printf '%s\n' "${l#*=}"; return 0;; esac; done <<< "$CFG_SCALARS"
-    return 0
-  fi
-  cfgflat | grep -oE "\"$1\"[[:space:]]*:[[:space:]]*(\"[^\"]*\"|[0-9]+|true|false)" | head -1 | sed -E 's/^[^:]*:[[:space:]]*"?([^"]*)"?$/\1/'
-}
-cfg_list() {
-  if [ "$CFG_LOADED" = 1 ]; then
-    local l; while IFS= read -r l; do case "$l" in "$1"=*) printf '%s\n' "${l#*=}";; esac; done <<< "$CFG_LISTS"
-    return 0
-  fi
-  cfgflat | grep -oE "\"$1\"[[:space:]]*:[[:space:]]*\[[^]]*\]" | head -1 | sed -E 's/^[^[]*\[//' | grep -oE '"[^"]+"' | tr -d '"'
-}
+cfg() { if [ "$CFG_LOADED" = 1 ] && [ -n "$CFGPY" ]; then local l; while IFS= read -r l; do case "$l" in "$1"=*) printf '%s\n' "${l#*=}"; return 0;; esac; done <<< "$CFG_SCALARS"; return 0; fi; cfgflat | grep -oE "\"$1\"[[:space:]]*:[[:space:]]*(\"[^\"]*\"|[0-9]+|true|false)" | head -1 | sed -E 's/^[^:]*:[[:space:]]*"?([^"]*)"?$/\1/'; }
+cfg_list() { if [ "$CFG_LOADED" = 1 ] && [ -n "$CFGPY" ]; then local l; while IFS= read -r l; do case "$l" in "$1"=*) printf '%s\n' "${l#*=}";; esac; done <<< "$CFG_LISTS"; return 0; fi; cfgflat | grep -oE "\"$1\"[[:space:]]*:[[:space:]]*\[[^]]*\]" | head -1 | sed -E 's/^[^[]*\[//' | grep -oE '"[^"]+"' | tr -d '"'; }
 hostpath() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
 kitpy() {  # the kit's Python tool (no project code); nothing when there is no Python 3.9+ or no factory.py
   [ -f scripts/factory.py ] && [ -n "$CFGPY" ] || return 127
