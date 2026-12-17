@@ -96,9 +96,41 @@ BOX="$(cfg box)"; { [ -n "$BOX" ] && [ -f scripts/box.sh ]; } || BOX=""
 HOST_HEADS='gitleaks|semgrep|osv-scanner|trivy|grype|trufflehog'
 DEP_FILES_RE='(^|/)(package\.json|pnpm-lock\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|bun\.lockb?|requirements[^/]*\.txt|pyproject\.toml|poetry\.lock|uv\.lock|Pipfile(\.lock)?|Cargo\.(toml|lock)|go\.(mod|sum)|pubspec\.(yaml|lock)|Gemfile(\.lock)?|composer\.(json|lock)|[^/]+\.csproj|packages\.lock\.json|build\.gradle(\.kts)?|gradle\.lockfile|pom\.xml|\.npmrc|\.pnpmfile\.cjs|pnpm-workspace\.yaml|\.yarnrc(\.yml)?|bunfig\.toml|pip\.conf|setup\.(py|cfg))$'
 
-seg_head() { printf '%s' "$1" | sed -E 's/^[[:space:]]+//; s/^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*//; s/^(env|exec)[[:space:]]+//' | awk '{print $1; exit}'; }
-heads() {  # first word of every && / || / ; / | segment of the given commands, env assignments stripped
-  printf '%s\n' "$@" | tr '&|;' '\n\n\n' | while IFS= read -r s; do [ -n "${s// /}" ] && seg_head "$s"; done | sort -u
+seg_head() { printf '%s' "$1" | sed -E 's/^[[:space:]]+//; s/^\(+[[:space:]]*//; s/^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*//; s/^(env|exec)[[:space:]]+//' | awk '{print $1; exit}'; }
+split_shell() {  # split_shell <and|ops> <cmd...>: split on top-level && (and) or shell separators (ops), honoring quotes, escapes and redirects
+  local mode="$1"; shift
+  printf '%s\n' "$@" | awk -v mode="$mode" '
+    {
+      n = length($0); q = ""; depth = 0; cur = ""
+      for (i = 1; i <= n; i++) {
+        c = substr($0, i, 1)
+        prev = (i > 1) ? substr($0, i - 1, 1) : ""
+        nx = (i < n) ? substr($0, i + 1, 1) : ""
+        if (q == "\047") { cur = cur c; if (c == "\047") q = ""; continue }
+        if (c == "\\" && i < n) { cur = cur c nx; i++; continue }
+        if (q == "\"") { cur = cur c; if (c == "\"") q = ""; continue }
+        if (c == "\047" || c == "\"") { q = c; cur = cur c; continue }
+        if (c == "(") { depth++; if (mode == "and") cur = cur c; continue }
+        if (c == ")" && depth > 0) { depth--; if (mode == "and") cur = cur c; continue }
+        if (mode == "and") {
+          if (depth == 0 && c == "&" && nx == "&") {
+            if (cur ~ /[^[:space:]]/) print cur; cur = ""; i++; continue
+          }
+        } else {
+          if ((c == "&" && nx == "&") || (c == "|" && nx == "|")) {
+            if (cur ~ /[^[:space:]]/) print cur; cur = ""; i++; continue
+          }
+          if (c == "|" || c == ";" || (c == "&" && prev != ">" && prev != "<" && nx != ">")) {
+            if (cur ~ /[^[:space:]]/) print cur; cur = ""; continue
+          }
+        }
+        cur = cur c
+      }
+      if (cur ~ /[^[:space:]]/) print cur
+    }'
+}
+heads() {  # first word of every && / || / ; / | segment of the given commands (quotes and redirects honored), env assignments stripped
+  split_shell ops "$@" | while IFS= read -r s; do [ -n "${s// /}" ] && seg_head "$s"; done | sort -u
 }
 run_cmd() {  # run_cmd "<a && b && c>": here, or split between here (scanners) and the box; output appended to $LOG
   if [ -z "$BOX" ]; then bash -c "$1" >>"$LOG" 2>&1; return $?; fi
@@ -107,7 +139,7 @@ run_cmd() {  # run_cmd "<a && b && c>": here, or split between here (scanners) a
     seg="$(printf '%s' "$seg" | sed -E 's/^[[:space:]]+|[[:space:]]+$//g')"; [ -n "$seg" ] || continue
     head="$(seg_head "$seg")"
     if printf '%s' "$head" | grep -qE "^($HOST_HEADS)$"; then hostc="${hostc:+$hostc && }$seg"; else boxc="${boxc:+$boxc && }$seg"; fi
-  done <<< "$(printf '%s\n' "$1" | awk '{ gsub(/[[:space:]]*&&[[:space:]]*/, "\n"); print }')"   # awk: BSD sed writes a plain n for \n
+  done <<< "$(split_shell and "$1")"
   if [ -n "$hostc" ]; then bash -c "$hostc" >>"$LOG" 2>&1 || return $?; fi
   if [ -n "$boxc" ]; then bash scripts/box.sh run "$boxc" >>"$LOG" 2>&1 || return $?; fi
   return 0

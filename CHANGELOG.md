@@ -2,6 +2,15 @@
 
 All notable changes to **mandos** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.1.3 (2026-12-17)
+
+- **Faster Docker box startup (`scripts/box.sh`, ~2.4x faster box overhead):**
+  - Added an offline, read-only HMAC fast path in `box.sh install` (`--head` / normal) that verifies `/work/.box/deps.sha` against the HMAC-signed dependency hash without wiping `/work` or streaming the full repository tarball when dependencies are unchanged.
+  - Replaced repeated per-key Python invocations (`cfg`/`cfg_list`) with a single-shot `.factory.json` loader at startup.
+  - Collapsed redundant `docker info` + `docker image inspect` + `docker volume inspect` calls in `setup()` (6 sequential Docker CLI round-trips → 2) with lazy daemon verification.
+  - Batched `dep_lines()` (one `git hash-object --stdin-paths` call) and `head_lines()` (reads blob hashes directly from `git ls-tree -r HEAD` via `awk`) instead of spawning a `git` subprocess per dependency file.
+- **Quote-aware command parsing in `scripts/gate.sh`:** Replaced `tr '&|;'` in `heads()` and naive `&&` splitting in `run_cmd()` with a POSIX `awk` quote/escape/redirect-aware lexer (`split_shell`), so commands containing quoted `|` / `&&` or redirections like `2>&1` (e.g. `pnpm run "/^(format:check|lint|typecheck)$/"`) pass `gate.sh --check` and split accurately between host scanners and the Docker box.
+
 ## 0.1.2 (2026-12-17)
 
 - **Feature-scoped review log & unified `STATE.md` parsing:** `.tasks/reviews.log` rows now carry `feat=<slug>` and filter per active feature for task IDs (`T01`, `T02`, ...), preventing a new feature from inheriting an older feature's `CHANGES` cap (`REVIEW=CAP_REACHED`) or stale tree (`REVIEW=VOID`). Legacy 4-column rows remain supported and archived-task rows no longer leak across features. Replaced four duplicated `^Feature:\s*(\S+\.md)` regexes (`active_spec`, `gate_spec`, `review_status`, `review_block`) with one `state_feature()` helper that handles both `Feature: docs/specs/<f>.md` and `Feature: <f>   Spec: docs/specs/<f>.md   Branch: feat/<f>`, restoring feature-approval coverage and `gh pr create` VOID-review enforcement.

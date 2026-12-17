@@ -2819,6 +2819,22 @@ rm -f .tasks/telemetry.jsonl; git checkout -q -- .factory.json scripts/gate.cmd 
 # web.sh: channel validation and Chrome/Edge fallback
 o="$(WEB_BROWSER_CHANNEL=bogus bash "$PLUG/scripts/web.sh" check 2>&1)"; rc=$?; case "$rc|$o" in "3|"*bad\ web_browser_channel*) ok ;; *) bad "web.sh bad WEB_BROWSER_CHANNEL: $rc $o";; esac
 grep -q '"chrome", "msedge"' "$PLUG/scripts/web.sh" && grep -q 'web_browser_channel' "$PLUG/scripts/web.sh" && ok || bad "web.sh should include chrome/msedge fallback"
+# 0.1.3 regressions: gate.sh quote-aware heads()/split_shell() and box.sh batched dep_lines/head_lines
+{ fn seg_head "$PLUG/scripts/gate.sh"; fn split_shell "$PLUG/scripts/gate.sh"; fn heads "$PLUG/scripts/gate.sh"; } > "$TA/gh.sh"
+o="$(. "$TA/gh.sh"; heads 'gitleaks git --pre-commit && pnpm run "/^(format:check|lint|typecheck)$/" && jest --verbose 2>&1' | tr '\n' ' ')"
+[ "$o" = "gitleaks jest pnpm " ] && ok || bad "heads should ignore | inside quotes and 2>&1 redirect: [$o]"
+o="$(. "$TA/gh.sh"; heads 'node -e "if (a && b) process.exit(1)" && (cd web && npm test)' | tr '\n' ' ')"
+[ "$o" = "cd node npm " ] && ok || bad "heads should honor quotes and subshell parens: [$o]"
+o="$(. "$TA/gh.sh"; split_shell and 'gitleaks protect && node -e "if (a && b) console.log(1)" && pnpm run "/^(a|b)$/"' | wc -l | tr -d ' ')"
+[ "$o" = "3" ] && ok || bad "split_shell and should keep && inside quotes intact (got $o segments)"
+echo 'echo "a|b" && true 2>&1' > scripts/gate.cmd
+o="$(bash scripts/gate.sh --check 2>&1)"; rc=$?; case "$rc|$(echo "$o" | tail -1)" in "0|GATE=CHECK ok"*) ok ;; *) bad "gate --check with quoted | and 2>&1: $rc $o";; esac
+git checkout -q -- scripts/gate.cmd
+# box.sh: single-shot cfg/cfg_list and warning-free batched dep_lines/head_lines
+mkdir -p packages/p1 packages/p2 && echo '{"name":"p1"}' > packages/p1/package.json && echo '{"name":"p2"}' > packages/p2/package.json
+git add packages && git commit -qnm "chore: deps"
+o="$(bash -c 'set -e; export MSYS_NO_PATHCONV=1; eval "$(sed -n "/^dep_ignored()/,/^head_hash()/p" "'"$PLUG"'/scripts/box.sh" | sed "/^head_hash()/d")"; DEP_RE="(^|/)(package\\.json)$"; DEP_IGN=(); cfg_list() { :; }; files() { git ls-files -z --cached --others --exclude-standard; }; d="$(dep_lines)"; h="$(head_lines)"; [ -n "$d" ] && [ "$d" = "$h" ] && printf "%s\n" "$d"' 2>&1)"
+case "$o" in *warning*) bad "head_lines emitted awk warning: $o" ;; *"packages/p1/package.json"*"packages/p2/package.json"*) ok ;; *) bad "batched dep_lines/head_lines mismatch: $o" ;; esac
 cd "$T"; rm -rf "$TA"
 
 echo "selftest: $pass passed, $failn failed"

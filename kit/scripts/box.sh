@@ -31,28 +31,61 @@ export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "BOX=ERROR not a git repository"; exit 3; }
 cd "$ROOT" || exit 3
 err() { echo "BOX=ERROR $1"; exit 3; }
-# .factory.json values: parsed as JSON when a Python 3.9+ is here (arrays may span lines), else grep on the file made one line
-CFGPY=""; for c in python3 python py; do command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys; sys.exit(sys.version_info < (3,9))' >/dev/null 2>&1 && { CFGPY="$c"; break; }; done
-cfgjson() {  # cfgjson <one|list> <key>: exit 3 when it can't read the file as JSON (then the grep below decides)
-  [ -n "$CFGPY" ] && [ -f .factory.json ] || return 3
-  local o  # a text stdout on Windows ends each line in \r: taken off here
-  o="$("$CFGPY" -I -c 'import json, sys
+# .factory.json values: loaded in ONE Python 3.9+ call (arrays may span lines), else grep on the file made one line.
+CFGPY=""; CFG_SCALARS=""; CFG_LISTS=""; CFG_LOADED=0
+for c in python3 python py; do
+  command -v "$c" >/dev/null 2>&1 || continue
+  if [ -f .factory.json ]; then
+    _cfg_out="$("$c" -I -c 'import json, sys
+if sys.version_info < (3, 9): sys.exit(9)
 try:
     d = json.load(open(".factory.json", encoding="utf-8"))
 except Exception:
     sys.exit(3)
-v = d.get(sys.argv[2]) if isinstance(d, dict) else None
-if sys.argv[1] == "list":
-    sys.stdout.write("".join(x + "\n" for x in (v if isinstance(v, list) else []) if isinstance(x, str) and x))
-elif isinstance(v, bool):
-    sys.stdout.write("true\n" if v else "false\n")
-elif isinstance(v, (int, float, str)):
-    sys.stdout.write(f"{v}\n")' "$1" "$2" 2>/dev/null)" || return $?
-  [ -z "$o" ] || printf '%s\n' "${o//$'\r'/}"
-}
+if not isinstance(d, dict): sys.exit(3)
+out = []
+for k, v in d.items():
+    if not isinstance(k, str): continue
+    if isinstance(v, list):
+        for x in v:
+            if isinstance(x, str) and x:
+                out.append("L\t%s\t%s\n" % (k, " ".join(x.splitlines())))
+    elif isinstance(v, bool):
+        out.append("S\t%s\t%s\n" % (k, "true" if v else "false"))
+    elif isinstance(v, (int, float, str)):
+        out.append("S\t%s\t%s\n" % (k, " ".join(str(v).splitlines())))
+sys.stdout.buffer.write("".join(out).encode("utf-8"))' 2>/dev/null)"
+    _crc=$?
+    if [ "$_crc" -eq 9 ]; then continue; fi
+    CFGPY="$c"
+    if [ "$_crc" -eq 0 ]; then
+      CFG_LOADED=1
+      while IFS=$'\t' read -r _t _k _v; do
+        _v="${_v%$'\r'}"
+        [ "$_t" = S ] && CFG_SCALARS="${CFG_SCALARS}${_k}=${_v}"$'\n'
+        [ "$_t" = L ] && CFG_LISTS="${CFG_LISTS}${_k}=${_v}"$'\n'
+      done <<< "$_cfg_out"
+    fi
+    break
+  elif "$c" -c 'import sys; sys.exit(sys.version_info < (3,9))' >/dev/null 2>&1; then
+    CFGPY="$c"; break
+  fi
+done
 cfgflat() { tr '\r\n' '  ' < .factory.json 2>/dev/null; }
-cfg() { cfgjson one "$1" || cfgflat | grep -oE "\"$1\"[[:space:]]*:[[:space:]]*(\"[^\"]*\"|[0-9]+|true|false)" | head -1 | sed -E 's/^[^:]*:[[:space:]]*"?([^"]*)"?$/\1/'; }
-cfg_list() { cfgjson list "$1" || cfgflat | grep -oE "\"$1\"[[:space:]]*:[[:space:]]*\[[^]]*\]" | head -1 | sed -E 's/^[^[]*\[//' | grep -oE '"[^"]+"' | tr -d '"'; }
+cfg() {
+  if [ "$CFG_LOADED" = 1 ]; then
+    local l; while IFS= read -r l; do case "$l" in "$1"=*) printf '%s\n' "${l#*=}"; return 0;; esac; done <<< "$CFG_SCALARS"
+    return 0
+  fi
+  cfgflat | grep -oE "\"$1\"[[:space:]]*:[[:space:]]*(\"[^\"]*\"|[0-9]+|true|false)" | head -1 | sed -E 's/^[^:]*:[[:space:]]*"?([^"]*)"?$/\1/'
+}
+cfg_list() {
+  if [ "$CFG_LOADED" = 1 ]; then
+    local l; while IFS= read -r l; do case "$l" in "$1"=*) printf '%s\n' "${l#*=}";; esac; done <<< "$CFG_LISTS"
+    return 0
+  fi
+  cfgflat | grep -oE "\"$1\"[[:space:]]*:[[:space:]]*\[[^]]*\]" | head -1 | sed -E 's/^[^[]*\[//' | grep -oE '"[^"]+"' | tr -d '"'
+}
 hostpath() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
 kitpy() {  # the kit's Python tool (no project code); nothing when there is no Python 3.9+ or no factory.py
   [ -f scripts/factory.py ] && [ -n "$CFGPY" ] || return 127
@@ -160,14 +193,18 @@ start_docker() {  # Docker Desktop doesn't come back by itself after a reboot or
   while [ "$t" -lt "$w" ]; do docker_up && { echo "box: Docker is up after ${t}s" >&2; return 0; }; sleep 3; t=$((t + 3)); done
   return 1
 }
-if ! docker_up; then
-  grep -qi 'paused' <<< "$DERR" && err "Docker Desktop is paused: click Resume in Docker Desktop"
-  grep -qi 'permission denied' <<< "$DERR" && err "Docker is running, but this user may not use it: \`sudo usermod -aG docker \$USER\`, then sign out and in again (or set up rootless Docker)"
-  start_docker || case "$(uname -s)" in
-    Linux) err "Docker is not running and could not be started: \`sudo systemctl enable --now docker\` (Docker Engine), or start Docker Desktop";;
-    *) err "Docker is not running and could not be started (start Docker Desktop; turn on 'Start Docker Desktop when you sign in')";;
-  esac
-fi
+ensure_docker() {
+  [ "${DOCKER_VERIFIED:-0}" = 1 ] && return 0
+  if ! docker_up; then
+    grep -qi 'paused' <<< "$DERR" && err "Docker Desktop is paused: click Resume in Docker Desktop"
+    grep -qi 'permission denied' <<< "$DERR" && err "Docker is running, but this user may not use it: \`sudo usermod -aG docker \$USER\`, then sign out and in again (or set up rootless Docker)"
+    start_docker || case "$(uname -s)" in
+      Linux) err "Docker is not running and could not be started: \`sudo systemctl enable --now docker\` (Docker Engine), or start Docker Desktop";;
+      *) err "Docker is not running and could not be started (start Docker Desktop; turn on 'Start Docker Desktop when you sign in')";;
+    esac
+  fi
+  DOCKER_VERIFIED=1
+}
 IMG_H="$(tr -d '\r' < "$DF" | sha256_hex)" && SLUG_H="$(printf '%s' "$ROOT" | sha256_hex)" || err "no SHA-256 tool (sha256sum, shasum or Python 3.9+)"
 IMG="factory-box:$NAME-${IMG_H:0:12}"; SLUG="${SLUG_H:0:12}"
 VW="factory-work-$SLUG"; VC="factory-cache-$SLUG"
@@ -187,24 +224,42 @@ dep_ignored() {
   return 1
 }
 
+inspect_img() {  # one docker call: confirms daemon + image exist and reads factory.uid + HOME
+  local out l
+  out="$(docker image inspect --format '{{printf "FACTORY_UID=%s\n" (index .Config.Labels "factory.uid")}}{{range .Config.Env}}{{println .}}{{end}}' "$IMG" 2>/dev/null)" || return 1
+  DOCKER_VERIFIED=1; UID_IN=""; HOME_IN=""
+  while IFS= read -r l; do
+    l="${l%$'\r'}"
+    case "$l" in
+      FACTORY_UID=*) UID_IN="${l#FACTORY_UID=}" ;;
+      HOME=*) [ -z "$HOME_IN" ] && HOME_IN="${l#HOME=}" ;;
+    esac
+  done <<< "$out"
+  case "$UID_IN" in ''|*[!0-9]*) UID_IN=1000;; esac
+  HOME_IN="${HOME_IN:-/home/box}"
+  return 0
+}
 ensure_image() {
-  docker image inspect "$IMG" >/dev/null 2>&1 && return 0
+  inspect_img && return 0
+  ensure_docker
+  inspect_img && return 0
   echo "box: building $IMG from $DF (once per Dockerfile change)" >&2
   docker build -f "$DF" -t "$IMG" scripts/box >&2 || err "image build failed ($DF)"
+  inspect_img || { UID_IN=1000; HOME_IN=/home/box; }
 }
-img_env() { docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$IMG" 2>/dev/null | grep -E "^$1=" | head -1 | cut -d= -f2-; }
-img_label() { docker image inspect --format "{{index .Config.Labels \"$1\"}}" "$IMG" 2>/dev/null; }
 setup() {
+  [ "${BOX_SETUP_DONE:-0}" = 1 ] && return 0
   ensure_image
-  UID_IN="$(img_label factory.uid)"; case "$UID_IN" in ''|*[!0-9]*) UID_IN=1000;; esac
-  HOME_IN="$(img_env HOME)"; HOME_IN="${HOME_IN:-/home/box}"
-  local v
-  for v in "$VW" "$VC"; do
-    docker volume inspect "$v" >/dev/null 2>&1 && continue
-    docker volume create --label "factory.root=$ROOT" "$v" >/dev/null || err "cannot create volume $v"
-    # The box runs as uid $UID_IN: hand it the new volume. One root command inside a container; nothing runs on this machine.
-    docker run --rm -u 0 --network none -v "$v:/v" "$IMG" chown "$UID_IN:$UID_IN" /v >/dev/null 2>&1 || err "cannot initialise volume $v"
-  done
+  if ! docker volume inspect "$VW" "$VC" >/dev/null 2>&1; then
+    local v
+    for v in "$VW" "$VC"; do
+      docker volume inspect "$v" >/dev/null 2>&1 && continue
+      docker volume create --label "factory.root=$ROOT" "$v" >/dev/null || err "cannot create volume $v"
+      # The box runs as uid $UID_IN: hand it the new volume. One root command inside a container; nothing runs on this machine.
+      docker run --rm -u 0 --network none -v "$v:/v" "$IMG" chown "$UID_IN:$UID_IN" /v >/dev/null 2>&1 || err "cannot initialise volume $v"
+    done
+  fi
+  BOX_SETUP_DONE=1
 }
 files() {  # NUL-separated: what git would stage, plus box_copy_in. ALONE (a remote probe): the probe's own files only.
   local p
@@ -216,15 +271,26 @@ files() {  # NUL-separated: what git would stage, plus box_copy_in. ALONE (a rem
 }
 EXTRA_ENV=()
 # The dependency set, as "<git blob id> <path>" lines: manifests, lockfiles and the package managers' own config files.
-dep_lines() {  # of the working tree
-  files | tr '\0' '\n' | grep -E "$DEP_RE" | LC_ALL=C sort -u | while IFS= read -r f; do
-    [ -f "$f" ] && ! dep_ignored "$f" && printf '%s %s\n' "$(git hash-object -- "$f" 2>/dev/null)" "$f"; done
+dep_lines() {  # of the working tree (batched: one git hash-object call for all matching files)
+  local list=() f
+  while IFS= read -r f; do
+    f="${f%$'\r'}"; [ -n "$f" ] && [ -f "$f" ] && ! dep_ignored "$f" && list+=("$f")
+  done < <(files | tr '\0' '\n' | grep -E "$DEP_RE" | LC_ALL=C sort -u)
+  [ ${#list[@]} -gt 0 ] || return 0
+  paste -d' ' <(printf '%s\n' "${list[@]}" | git hash-object --stdin-paths 2>/dev/null | tr -d '\r') <(printf '%s\n' "${list[@]}")
 }
-head_lines() {  # of the last commit (box_copy_in files are not in git: they count as they are)
-  { git -c core.quotePath=false ls-tree -r --name-only HEAD 2>/dev/null | grep -E "$DEP_RE" | while IFS= read -r f; do
-      ! dep_ignored "$f" && printf '%s %s\n' "$(git rev-parse -q --verify "HEAD:$f")" "$f"; done
-    cfg_list box_copy_in | grep -E "$DEP_RE" | while IFS= read -r f; do
-      [ -f "$f" ] && ! dep_ignored "$f" && ! git ls-files --error-unmatch -- "$f" >/dev/null 2>&1 && printf '%s %s\n' "$(git hash-object -- "$f")" "$f"; done
+head_lines() {  # of the last commit (git ls-tree already prints blob hashes; box_copy_in files count as they are)
+  local h f extra=()
+  {
+    while IFS=$'\t' read -r h f; do
+      f="${f%$'\r'}"; [ -n "$f" ] && ! dep_ignored "$f" && printf '%s %s\n' "$h" "$f"
+    done < <(git -c core.quotePath=false ls-tree -r HEAD 2>/dev/null | DEP_RE="$DEP_RE" awk -F'\t' '$2 ~ ENVIRON["DEP_RE"] { split($1, a, " "); print a[3] "\t" $2 }')
+    while IFS= read -r f; do
+      f="${f%$'\r'}"; [ -n "$f" ] && [ -f "$f" ] && ! dep_ignored "$f" && ! git ls-files --error-unmatch -- "$f" >/dev/null 2>&1 && extra+=("$f")
+    done < <(cfg_list box_copy_in | grep -E "$DEP_RE" || true)
+    if [ ${#extra[@]} -gt 0 ]; then
+      paste -d' ' <(printf '%s\n' "${extra[@]}" | git hash-object --stdin-paths 2>/dev/null | tr -d '\r') <(printf '%s\n' "${extra[@]}")
+    fi
   } | LC_ALL=C sort -u -k2
 }
 deps_hash() { dep_lines | sha256_hex | cut -c1-16; }
@@ -250,15 +316,16 @@ deps_tree() {  # a git tree: the last commit (nothing, before the first one) wit
     git write-tree ); rc=$?
   rm -f "$idx"; return $rc
 }
-TARFLAGS=(); tar --version 2>/dev/null | grep -q 'GNU tar' && TARFLAGS=(--ignore-failed-read)   # bsdtar (macOS) has no such flag
+TARFLAGS_READY=0; TARFLAGS=()
+tar_flags() { [ "$TARFLAGS_READY" = 1 ] && return 0; tar --version 2>/dev/null | grep -q 'GNU tar' && TARFLAGS=(--ignore-failed-read); TARFLAGS_READY=1; }
 tree_tar() {  # what goes into the box: the gate's tree (BOX_TREE), the last commit (TREE=head), or the working files; plus box_copy_in
   local args=() p f src=HEAD
   if [ "${TREE:-}" != head ]; then
-    [ -n "${ALONE:-}" ] && { files | tar --null -T - -cf - ${TARFLAGS[@]+"${TARFLAGS[@]}"} 2>/dev/null; return 0; }   # its own files only
+    [ -n "${ALONE:-}" ] && { tar_flags; files | tar --null -T - -cf - ${TARFLAGS[@]+"${TARFLAGS[@]}"} 2>/dev/null; return 0; }   # its own files only
     case "${BOX_TREE:-}" in
       [0-9a-f]*) [ ${#BOX_TREE} -ge 40 ] && git cat-file -e "$BOX_TREE^{tree}" 2>/dev/null && src="$BOX_TREE" \
-                   || { files | tar --null -T - -cf - ${TARFLAGS[@]+"${TARFLAGS[@]}"} 2>/dev/null; return 0; } ;;
-      *) files | tar --null -T - -cf - ${TARFLAGS[@]+"${TARFLAGS[@]}"} 2>/dev/null; return 0 ;;
+                   || { tar_flags; files | tar --null -T - -cf - ${TARFLAGS[@]+"${TARFLAGS[@]}"} 2>/dev/null; return 0; } ;;
+      *) tar_flags; files | tar --null -T - -cf - ${TARFLAGS[@]+"${TARFLAGS[@]}"} 2>/dev/null; return 0 ;;
     esac
   fi
   # DEPS_OVER: a dependency set that isn't committed yet. Its files are laid over the commit; nothing else of the working tree is.
@@ -451,6 +518,20 @@ case "$CMD" in
     case "$h" in ????????????????) ;; *) err "the dependency files can't be hashed (no SHA-256 tool: sha256sum, shasum or Python 3.9+)";; esac
     mac="$(deps_mac "$h")" && [ ${#mac} -eq 64 ] || mac="unsigned-$(date +%s)$$"   # no key yet: never "unchanged"
     sig="$h $mac"
+    # Fast path: when not --force, check the HMAC-signed /work/.box/deps.sha read-only without wiping /work or streaming a tarball.
+    if [ $force = 0 ]; then
+      setup
+      istart=$(date +%s); BOX_WAIT_S=0; box_lock
+      cur_sig="$(docker run --rm "${HARDEN[@]}" --network none -v "$VW:/work:ro" "$IMG" cat /work/.box/deps.sha 2>/dev/null | tr -d '\r\n' || true)"
+      if [ "$cur_sig" = "$sig" ]; then
+        echo "box: dependencies unchanged ($h)"
+        isecs=$(( $(date +%s) - istart ))
+        [ -d .tasks ] && printf '{"ts":"%s","ev":"box","cmd":"install","rc":0,"secs":%d,"wait_s":%d,"sync_out":0}\n' \
+          "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$isecs" "${BOX_WAIT_S:-0}" >> .tasks/telemetry.jsonl 2>/dev/null || true
+        rc=0; [ $own = 1 ] && { deps_mark "$h" || rc=$?; }
+        exit $rc
+      fi
+    fi
     EXTRA_ENV+=(-e BOX_INSTALL_CMD="$ic")   # passed as a value: quotes or $ in "box_install" reach only the shell that runs it
     runbox net install "H=\$(cat /work/.box/deps.sha 2>/dev/null || true); if [ \"\$H\" = \"$sig\" ] && [ $force = 0 ]; then echo \"box: dependencies unchanged ($h)\"; exit 0; fi
 printf 'box: installing: %s\\n' \"\$BOX_INSTALL_CMD\"
@@ -563,6 +644,7 @@ PY
       EXTRA_ENV+=(-e "$v")
     done
     if [ "$MODE" = services ]; then
+      ensure_docker
       [ -n "$(cfg_list probe_services)" ] || err 'probe_mode services needs "probe_services": ["db:5432=postgres:16-alpine POSTGRES_PASSWORD=test", ...]'
       NETMODE="factory-probe-$SLUG-$$"
       docker network create --internal "$NETMODE" >/dev/null || err "cannot create the probe network"
@@ -620,10 +702,12 @@ exit $rc'
     [ $m -eq 0 ] && echo "BOX=OK image=$IMG" || echo "BOX=MISSING image=$IMG"; exit $m;;
   shell) setup; docker run --rm -it "${HARDEN[@]}" --tmpfs "$HOME_IN:exec,uid=$UID_IN,gid=$UID_IN,mode=0755" -v "$VW:/work" -v "$VC:/cache" -w /work "$IMG" sh;;
   status)
+    ensure_docker
     for v in "$VW" "$VC"; do docker volume inspect "$v" >/dev/null 2>&1 && echo "volume  $v" || echo "none    $v"; done
     docker image inspect "$IMG" >/dev/null 2>&1 && echo "image   $IMG" || echo "no image $IMG (run: bash scripts/box.sh build)";;
-  rm)    for v in "$VW" "$VC"; do docker volume rm -f "$v" >/dev/null 2>&1 && echo "removed $v"; done;;
+  rm)    ensure_docker; for v in "$VW" "$VC"; do docker volume rm -f "$v" >/dev/null 2>&1 && echo "removed $v"; done;;
   gc)
+    ensure_docker
     for v in $(docker volume ls -q --filter label=factory.root 2>/dev/null); do
       p="$(docker volume inspect --format '{{index .Labels "factory.root"}}' "$v" 2>/dev/null)"
       [ -n "$p" ] && [ ! -d "$p" ] && docker volume rm -f "$v" >/dev/null 2>&1 && echo "removed $v ($p is gone)"

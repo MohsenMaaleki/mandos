@@ -7,7 +7,7 @@
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-0.1.2-0B63CE?style=flat-square" alt="Version 0.1.2" />
+    <img src="https://img.shields.io/badge/version-0.1.3-0B63CE?style=flat-square" alt="Version 0.1.3" />
     <img src="https://img.shields.io/badge/agents-Claude%20%C2%B7%20Codex%20%C2%B7%20Gemini%20%C2%B7%20Cursor-1E293B?style=flat-square" alt="Agents: Claude, Codex, Gemini, Cursor" />
     <img src="https://img.shields.io/badge/sandbox-Docker%20%2B%20Gitleaks%20%2B%20Semgrep-0F766E?style=flat-square" alt="Sandbox: Docker + Gitleaks + Semgrep" />
     <img src="https://img.shields.io/badge/license-MIT-334155?style=flat-square" alt="License: MIT" />
@@ -260,5 +260,5 @@ Planned for the next versions, roughly in this order:
 
 ---
 
-**Status:** Early (`0.1.2`), used daily, still evolving.  
+**Status:** Early (`0.1.3`), used daily, still evolving.  
 **License:** MIT. See [LICENSE](LICENSE).
