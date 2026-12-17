@@ -2,8 +2,8 @@
   <img src="docs/images/banner.webp" width="100%" alt="Halls of Mandos. mandos: Nothing passes the gate unproven." />
 
   <p>
-    <strong>A careful software factory for coding agents: efficient with time and tokens, strict on security.</strong><br />
-    Harness-neutral core for <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Gemini CLI</strong>, <strong>Cursor</strong>, or any agent that reads <code>AGENTS.md</code>.
+    <strong>A repo-native software factory for AI coding agents — fast on tokens, strict on proof and security.</strong><br />
+    Works with <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Gemini CLI</strong>, <strong>Cursor</strong>, or any agent that reads <code>AGENTS.md</code>.
   </p>
 
   <p>
@@ -14,14 +14,13 @@
   </p>
 
   <p>
+    <a href="#why-mandos">Why Mandos</a> &nbsp;·&nbsp;
     <a href="#how-it-works">How it works</a> &nbsp;·&nbsp;
+    <a href="#daily-commands">Commands</a> &nbsp;·&nbsp;
     <a href="#works-with-any-coding-agent">Any agent</a> &nbsp;·&nbsp;
-    <a href="#verification-layers">Verification</a> &nbsp;·&nbsp;
-    <a href="#whats-inside">What's inside</a> &nbsp;·&nbsp;
-    <a href="#model-routing">Models</a> &nbsp;·&nbsp;
-    <a href="#install">Install</a> &nbsp;·&nbsp;
+    <a href="#quick-start">Quick start</a> &nbsp;·&nbsp;
     <a href="#docs">Docs</a> &nbsp;·&nbsp;
-    <a href="#roadmap">Roadmap</a>
+    <a href="#testing-status--roadmap">Roadmap</a>
   </p>
 </div>
 
@@ -29,109 +28,169 @@
 
 Named after the **Halls of Mandos**, where nothing passes the gate unproven.
 
-Most AI coding setups live in prompts and hope the model obeys. **Mandos is a repo-native software factory kit** that pushes hard guarantees down into deterministic infrastructure (an offline Docker box, RFC 2104 HMAC-signed git-hook stamps, and base-branch-pinned CI) while keeping the multi-agent workflow lean and auditable.
+## Why Mandos?
 
-You write a short spec. Agents plan the work, build it task by task inside a locked-down container, check each other's output, run real web/device tests, and open a pull request backed by evidence. None of these ideas are new; they come from teams shipping seriously with coding agents, assembled into one repo and kept only when they earn their keep.
+Most AI coding setups live in prompt files and *hope* the model behaves. **Mandos moves the rules into deterministic infrastructure inside your repo** — an offline Docker sandbox, cryptographically signed git-hook gates, and CI — so agents can build fast without cutting corners.
 
-| Token & time discipline | Proof over claims | Security by default |
-|---|---|---|
-| Cohesive vertical tasks, resumed fix builders, proportional reviews (one fresh reviewer at ship; `security-reviewer` for `S2`/deps/CI), and persistent box caches. | Every commit requires an HMAC-signed gate stamp (`.githooks/pre-commit`), `--full` runs the full suite once, and screenshots/recordings prove UI & device behavior. | Code runs in an offline, read-only Docker box. Secret & SAST scans run on every commit/PR, plus live API abuse probes on trust boundaries. |
+| What goes wrong with prompt-only agents | How Mandos prevents it |
+|---|---|
+| Untrusted code & package installs run directly on your laptop | **Offline, read-only Docker box** (`scripts/box.sh`) with non-root execution, signed dependency installs, and fast cached startup |
+| Agent claims *"tests pass"* or silences errors with `@ts-ignore` / `# noqa` | **HMAC-signed gate stamp** required by `.githooks/pre-commit`, automatic escape-hatch & scanner-suppression blocking, and fail-first `--red` proof |
+| Agent drifts outside its task or commits edits after review | **Strict `Owns:` file scope** per task + `.githooks/commit-msg` refuses commits if code changed after review |
+| Same model grades its own homework in the same context | **Fresh-context reviewers** (`reviewer`, `security-reviewer`, `ui-reviewer`) + live Playwright web & mobile device checks |
+| Locked into one coding tool or prompt framework | **Harness-neutral core** (`gate.sh`, Docker, git hooks, CI, `AGENTS.md`) + optional Claude Code orchestration adapter |
 
 ---
 
 ## How it works
 
-Once per project, generate an architecture report ranking existing design issues. Then, for each feature:
+You answer design questions and merge PRs. Mandos handles planning, isolated builds, verification, reviews, and clean git commits:
 
-1. **Spec & Q&A**: One pass writes `docs/specs/<feature>.md` (goal, invariants, one-way doors, cohesive task graph grounded in recorded decisions, lockfile versions, and official docs), asks all open questions in one batch, and approves it ready for `go`. *(External or `--draft` specs run through `/factory-intake`.)*
-2. **Build & Gate**: Each cohesive task runs in a fresh builder (resumed on fix rounds) against the fast offline container gate (`lint`, cached `types`, `tests`, `gitleaks`, `Owns:`, targeted 3s `--red`). `.githooks/pre-commit` verifies the signed `.gate-pass` stamp without redundant re-runs.
-3. **Ship**: Runs `gate.sh --full` once (deduplicated full test suite + `semgrep`), one fresh feature `reviewer`, `security-reviewer` on `S2`/deps/CI/probes, live web/device checks + `ui-reviewer` on screenshots, and opens a PR with evidence.
-4. **Next**: Picks the next backlog spec and can run unattended across a full stack of PRs while you're away.
-
-You answer design questions and merge PRs. Everything else, including verification, protected commits (`--from .tasks/staged`, one yes/no click), and git commits, is handled for you.
+1. **Spec & Q&A** — Describe a feature. Mandos writes a short spec (`docs/specs/<feature>.md`) with acceptance checks, invariants, and a task graph, then asks all open design questions in one batch.
+2. **Build & Gate** — Each task runs in a fresh builder inside an offline Docker box. Every commit requires a signed `.gate-pass` stamp proving lint, types, tests, `gitleaks`, and `Owns:` scope passed. Independent tasks build in parallel git worktrees.
+3. **Ship & Prove** — Runs the full test suite + `semgrep` once, dispatches a fresh code reviewer (plus `security-reviewer` on trust boundaries/deps/CI and real web/mobile screenshots when UI changed), and opens a PR backed by evidence.
+4. **Keep going** — Picks the next backlog item, tracks bottlenecks in `.tasks/telemetry.jsonl`, and can run unattended across a stack of PRs while you're away.
 
 <p align="center">
-  <img src="docs/images/workflow-loop.webp" width="100%" alt="Mandos end-to-end workflow: Human writes spec, answers batched Q&A, merges PR; 1. Plan & Spec (Spec + Task DAG, Advisor & Blind Challenger, Decision Records) -> 2. Build & Gate per task (Fresh Builder in Git Worktree, Offline Docker Box, Fast Gate, HMAC Stamp -> pre-commit) -> 3. Ship & Prove (Full Gate + Semgrep, Fresh Reviewer & Security Review, Playwright Web / Mobile Screenshots, PR + Evidence + CI Gate) with finding -> fix round loop" />
+  <img src="docs/images/workflow-loop.webp" width="100%" alt="Mandos end-to-end workflow: 1. Plan & Spec -> 2. Build & Gate per task in offline Docker box with HMAC stamp -> 3. Ship & Prove with fresh reviewer, screenshots, and CI" />
 </p>
 
-### Parallel task execution
+---
 
-Every spec defines a task graph (dependencies + allowed `Owns:` file paths). Independent tasks with non-overlapping files build concurrently in separate git worktrees and merge back only after their gates pass. At ship time, device/web checks and independent reviews also run in parallel.
+## Daily commands
+
+With Claude Code (other agents follow the same steps via `AGENTS.md`):
+
+```text
+/factory-architecture       # Once per repo: map the codebase & rank real design issues
+/factory-spec <feature>     # Write spec + task graph + ask all open questions in one batch
+go                          # Build tasks in parallel, run gated Docker checks, commit cleanly
+/factory-build ship <feat>  # Full gate + Semgrep + fresh review + web/device proof + PR
+/factory-fix                # Fast track for small fixes (<=50 lines, <=2 files)
+/factory-security           # On-demand security audit (whole repo, diff, module, or live probe)
+/factory-guardrail          # Turn any recurring mistake into a permanent lint/test check
+```
+
+Useful CLI utilities (`python scripts/factory.py ...`):
+
+```bash
+python scripts/factory.py doctor          # Full health check (hooks, Docker, trust, gate speed)
+python scripts/factory.py telemetry       # Gate/box timings, hook friction & auto-flagged hotspots
+python scripts/factory.py tidy --apply    # Prune old logs, screenshots, APKs & closed notes
+python scripts/factory.py export <dir>    # Clean client handover with zero kit files or leaks
+```
 
 ---
 
 ## Works with any coding agent
 
 <p align="center">
-  <img src="docs/images/architecture.webp" width="100%" alt="Mandos 3-tier architecture: AI Coding Agents (Claude Code Full Adapter; Codex, Gemini CLI, Cursor via AGENTS.md) -> Mandos Deterministic Core (Offline Docker Box, Stamped Gate, Git Hooks, Real Execution) -> Unbypassable CI Wall (GitHub Actions factory-gate.yml)" />
+  <img src="docs/images/architecture.webp" width="100%" alt="Mandos 3-tier architecture: AI Coding Agents (Claude Code, Codex, Gemini CLI, Cursor) -> Deterministic Core (Docker Box, Stamped Gate, Git Hooks, Web/Device Runners) -> Unbypassable CI Wall" />
 </p>
 
-Mandos splits cleanly into a **harness-neutral core** and an **optional Claude Code adapter** (tracked under `layers` in `.factory/kit.json`). Every hard safety and quality guarantee lives in the core, enforced by `scripts/gate.sh`, `.githooks/`, Docker, and CI regardless of which agent writes the code.
+Mandos splits cleanly into two layers. Every hard safety and verification guarantee lives in the **Core** — enforced by scripts, git hooks, Docker, and CI regardless of which agent edits the code.
 
-What is *not* harness-neutral yet: the orchestration. The nine specialised subagents, the `/factory-*` skills, the guard hook that refuses a bad call before it runs, and the UI mods are built for Claude Code first. With Codex, Gemini CLI, or Cursor you get the same gate, box, git hooks, and CI plus the leader protocol as text in `AGENTS.md`; your agent follows that protocol itself, and a slip is caught at the gate or the commit instead of at the tool call.
-
-| Layer | What it includes | Enforced for |
+| Layer | What you get | Works with |
 |---|---|---|
-| **Core** *(harness-neutral)* | `scripts/gate.sh`, `box.sh` + Dockerfiles, `web.sh`, `device.sh`, `factory.py`, `.githooks/` (`pre-commit`, `commit-msg`, `pre-merge-commit`), `AGENTS.factory.md`, `REVIEW.md`, CI workflow, spec & design templates | **Claude Code, Codex, Gemini CLI, Cursor, or any agent** |
-| **Claude Code adapter** *(optional)* | `.claude/` subagents, `/factory-*` slash skills, `PreToolUse` / `SessionStart` fast-feedback hooks, `CLAUDE.factory.md`, and optional UI mods (`question-timeout`, `next-step`) | **Claude Code** |
+| **Core** *(harness-neutral)* | `scripts/gate.sh`, `box.sh` + Dockerfiles, `web.sh`, `device.sh`, `factory.py`, `.githooks/` (`pre-commit`, `commit-msg`, `pre-merge-commit`), `AGENTS.md` generator, `REVIEW.md`, CI workflow, spec templates | **Claude Code, Codex, Gemini CLI, Cursor, or any agent** |
+| **Claude Code adapter** *(optional)* | 9 specialized subagents, `/factory-*` slash skills, fail-closed `PreToolUse` guard hooks, and optional UI mods (`question-timeout`, `next-step`) | **Claude Code** |
 
-**Guarantees that hold in every harness:**
-- Signed gate stamp required before any commit (`.githooks/pre-commit`)
-- Task `Owns:` file-scope enforcement (`scripts/gate.sh` -> `factory.py check-owns`)
-- Review validity tied to the exact reviewed diff & AI attribution trailer blocking (`.githooks/commit-msg`)
-- Offline, non-root, read-only container execution with signed dependency installs (`scripts/box.sh`)
-- Zero silent scanner suppressions or source escape hatches (`@ts-ignore`, `noqa`, `HACK`/`FIXME`)
-- Pluggable cost/session tracking via `.tasks/sessions.jsonl` (`factory.py log-session`)
-
-See [`docs/harnesses.md`](docs/harnesses.md) for the full Codex, Gemini CLI, Cursor, and generic setup guide.
+> **Honest note on non-Claude harnesses:** Orchestration (subagents, `/factory-*` skills, pre-tool guard hooks, and UI mods) is built for Claude Code first. With Codex, Gemini CLI, or Cursor you still get the exact same Docker box, stamped gate, `Owns:` check, git hooks, CI wall, and protocol in `AGENTS.md` — any slip is caught at the gate or commit rather than before the tool call. See [`docs/harnesses.md`](docs/harnesses.md).
 
 ---
 
-## Verification layers
+## Five layers of verification
 
-Every change passes through five layers, cheapest and most deterministic first, each catching what the previous layer cannot:
+Cheapest and most deterministic checks run first — each layer catches what the previous one cannot:
 
-| Stage | What it checks | Enforced by |
+| Layer | What it proves | Enforced by |
 |---|---|---|
-| **1. Static & scope** | Lint, types, formatting, `Owns:` file boundaries, secret scan, no escape hatches or silent suppressions | `scripts/gate.sh`, `gitleaks`, `semgrep` |
-| **2. Tests & invariants** | Unit tests, property/exhaustive invariant tests (verified failing once via `--red`), acceptance proofs | Offline Docker box (`scripts/box.sh`) |
+| **1. Static & scope** | Lint, types, formatting, `Owns:` file boundaries, secret scan, zero escape hatches (`@ts-ignore`, `noqa`, `HACK`) or silent suppressions | `scripts/gate.sh`, `gitleaks`, `semgrep` |
+| **2. Tests & invariants** | Unit tests, property/exhaustive invariants (proved failing first via `--red`), acceptance test proof | Offline Docker box (`scripts/box.sh`) |
 | **3. Real execution** | Headless localhost web checks (`web.sh`), Android/iOS runs (`device.sh`), live API abuse probes, custom `verify.cmd` | Host runners + isolated dev targets |
-| **4. Independent judgment** | Fresh-context code review, finding verification, optional cross-model `second-opinion`, security & visual UI review | Dedicated reviewer roles + commit hooks |
-| **5. Human sign-off** | Optional evidence page (acceptance list, state diagram, device/web result tables, screenshots, recordings) + pull request body (acceptance list, `## What checks did NOT cover` blind spots, `## Decisions & defaults` with `ASSUMPTION:` notes) + the spec's `## One-way doors` (guard + test each) | You |
+| **4. Independent review** | Fresh-context code review, finding verifier, optional cross-model `second-opinion`, security & visual UI review | Separate reviewer sessions + commit hooks |
+| **5. Human sign-off** | PR summary with explicit blind spots (`What checks did NOT cover`), `ASSUMPTION:` notes, one-way door guards, and optional evidence report | You |
 
 ---
 
-## What's inside
+## Quick start
+
+### Requirements
+- **Agent:** Claude Code (`2.1.319+`), Codex, Gemini CLI, Cursor, or any agent reading `AGENTS.md`
+- **Core tools:** `git`, `bash` (Git Bash on Windows), Python 3.9+, Docker (Desktop or Engine), `gitleaks`, `semgrep`
+- **Optional:** `gh` (PRs), Playwright (auto-uses bundled Chromium or installed Chrome/Edge via `web.sh`), Android SDK / Xcode / Expo EAS (`device.sh`)
+
+### Option A — Claude Code (guided install, recommended)
+
+1. Clone this repo anywhere on your machine.
+2. Open Claude Code inside your target project and paste:
+   ```text
+   Read "<path to mandos>/kit/INSTALL.md" and install the kit in this repo.
+   ```
+3. Follow the prompts to set up your gate commands, Docker box, model preset, and optional UI mods (`question-timeout`, `next-step`).
+
+### Option B — Codex, Gemini CLI, Cursor, or any harness (core only)
+
+1. Create `.factory.json` in your target repo (set `"harness"` to `codex`, `gemini`, `cursor`, or `generic`, and `"box"` to `node` or `python` — or `"no_box": "<reason>"` if containers aren't possible):
+   ```json
+   { "harness": "codex", "box": "node", "models_preset": "balanced", "gate_attempts": 3 }
+   ```
+2. Install the core, wire git hooks, and generate `AGENTS.md`:
+   ```bash
+   python "<path to mandos>/kit/scripts/factory.py" upgrade "<path to mandos>/kit" --core-only --apply
+   git config core.hooksPath .githooks
+   python scripts/factory.py adapter --write
+   ```
+3. Configure your stack's commands in `scripts/gate.cmd`, `scripts/gate.deps.cmd`, and `scripts/gate.full.cmd` (examples in [`docs/guide.md`](docs/guide.md)).
+4. Review and approve the command files, then build the box, install deps, verify, and commit:
+   ```bash
+   python scripts/factory.py trust
+   python scripts/factory.py trust --accept
+   bash scripts/box.sh build && bash scripts/box.sh install
+   bash scripts/gate.sh --check && python scripts/factory.py doctor
+   FACTORY_UNLOCK=1 bash scripts/gate.sh init && git add -A && git commit -m "chore: add mandos"
+   ```
+   *(On Windows, run `git add -A && git update-index --chmod=+x .githooks/pre-commit .githooks/pre-merge-commit .githooks/commit-msg scripts/*.sh` before committing so hooks stay executable for macOS/Linux teammates.)*
+
+### Updating an existing project
+
+```bash
+python scripts/factory.py upgrade "<path to mandos>/kit" --apply
+```
+*(Add `--core-only` for non-Claude repos.)*
+
+---
+
+## Deep dive
+
+<details>
+<summary><strong>What's inside the kit</strong></summary>
 
 | Area | Highlights |
 |---|---|
-| **Planning & independence** | Architecture audits, design review grounded in lockfile versions & official docs, an **advisor** that reads full project memory and parks big tradeoffs instead of patching them, a blind **challenger** arguing against hard-to-undo choices, and recorded decision tradeoffs. |
-| **Isolation & gates** | Single stamped gate (`gate.sh`), pinned non-root read-only offline Docker box (`box.sh`), read-only outside-folder mounts for local datasets/weights, atomic per-checkout locks, fail-first `--red` checks, and CI merge-blocker enforcement. |
-| **Verification & security** | Separate builder vs. reviewer contexts, finding verifier before edits, optional cross-model `second-opinion`, `## One-way doors` guard + test enforcement, `/factory-security` (on-demand security audits so routine features stay fast), `/factory-guardrail` (turn any correction into a permanent check), live API abuse probes, and reviewer evals. |
-| **UI, devices & ergonomics** | `DESIGN.md` tokens, pre-build HTML visual prototypes, headless loopback Playwright checks (`web.sh` + `web-tester`), ship-only multimodal `ui-reviewer` on real screenshots, Android/iOS `device.sh`, `AGENTS.md` generator, and optional Claude Code UI mods (`question-timeout`, `next-step`). |
+| **Planning & independence** | Architecture audits, version-checked specs, decision records (`docs/decisions.md`), an **advisor** that reads project memory and parks big tradeoffs, and a blind **challenger** that argues against hard-to-undo choices. |
+| **Isolation & gates** | Stamped fast/full gates (`gate.sh`), pinned non-root read-only offline Docker box (`box.sh`) with HMAC-checked fast install skip, read-only external data mounts (`read_only_dirs`), atomic checkout locks, and base-branch-pinned CI. |
+| **Verification & security** | Fresh-context reviewers, finding verifier before fix rounds, feature-scoped review round caps, optional cross-model `second-opinion`, `/factory-security` on-demand audits, `/factory-guardrail`, live API abuse probes, and reviewer evals. |
+| **UI, devices & ergonomics** | `DESIGN.md` tokens, HTML prototypes, headless loopback Playwright checks (`web.sh` with Chrome/Edge fallback), ship-only multimodal `ui-reviewer`, Android/iOS `device.sh`, `AGENTS.md` generator, and optional Claude Code mods. |
 
----
+</details>
 
-## Model routing
+<details>
+<summary><strong>Model routing & cost presets (13 roles)</strong></summary>
 
-Presets assign every role an abstract capability tier (`frontier`, `strong`, `fast`) that resolves automatically for your configured `"harness"`:
+Presets map each role to an abstract capability tier (`frontier`, `strong`, `fast`) resolved for your configured `"harness"`:
 
 | Tier | `claude` | `codex` / `gemini` / `cursor` / `generic` |
 |---|---|---|
-| **`frontier`** | `fable` | `frontier` *(map to your agent's flagship model)* |
-| **`strong`** | `opus` | `strong` *(map to your agent's primary coding model)* |
-| **`fast`** | `sonnet` | `fast` *(map to your agent's fast/mini/flash model)* |
+| **`frontier`** | `fable` | `frontier` *(flagship model)* |
+| **`strong`** | `opus` | `strong` *(primary coding model)* |
+| **`fast`** | `sonnet` | `fast` *(fast/mini/flash model)* |
 
-- **`balanced`** *(default)*: `strong` where judgment matters (planning, reviews, security, risky tasks) and `fast` on well-specified builds and runners.
-- **`quality`**: `frontier` on planning, reviews, security, UI review, and risky tasks; slower and higher cost.
+- **`balanced`** *(default)*: `strong` for planning, reviews, security, and risky tasks; `fast` for well-specified builds and runners.
+- **`quality`**: `frontier` on planning, reviews, security, UI review, and risky tasks.
 - **`economy`**: `fast` almost everywhere, keeping `strong` on leader, security, and challenger.
 
-`fable` is Claude Code's alias for the most capable Claude model, a tier above `opus`; only the `quality` preset uses it. If your plan doesn't include it, stay on `balanced`, or map that role to something else.
-
-Override any role in `.factory.json` with a tier or model ID (e.g. `"models": {"builder": "strong"}`) and inspect the resolved plan with `python scripts/factory.py models`.
-
-<details>
-<summary>Per-role preset breakdown (13 roles)</summary>
+Override any role in `.factory.json` (e.g. `"models": {"builder": "strong"}`) and inspect with `python scripts/factory.py models`.
 
 | Role | `balanced` | `quality` | `economy` |
 |---|---|---|---|
@@ -143,95 +202,22 @@ Override any role in `.factory.json` with a tier or model ID (e.g. `"models": {"
 | Verifier | `fast` | `strong` | `fast` |
 | Security reviewer | `strong` | `frontier` | `strong` |
 | UI reviewer *(ship-only)* | `strong` | `frontier` | `fast` |
-| Device tester | `fast` | `fast` | `fast` |
-| Web tester | `fast` | `fast` | `fast` |
+| Device / Web tester | `fast` | `fast` | `fast` |
 | Advisor | `strong` | `frontier` | `fast` |
 | Researcher | `strong` | `strong` | `fast` |
 | Challenger | `strong` | `frontier` | `strong` |
 
 </details>
 
----
-
-## Install
-
-### Requirements
-
-- **Any coding agent**: Claude Code, Codex, Gemini CLI, Cursor, or another agent that reads `AGENTS.md`
-- **Core tools**: `git`, `bash` (Git Bash on Windows), Python 3.9+, Docker (Desktop, or Docker Engine on Linux), `gitleaks`, and `semgrep`
-- **Optional**: `gh` (pull requests), Playwright + Chromium (`web.sh` visual checks), Android SDK / Xcode / Expo EAS (`device.sh`), or `secskills-core` plugin for Claude Code security reviews
-
-### Option A: Codex, Gemini CLI, Cursor, or any harness (core only)
-
-1. Clone this repository locally, then create `.factory.json` in your target repo:
-   ```json
-   { "harness": "codex", "box": "node", "models_preset": "balanced", "gate_attempts": 3 }
-   ```
-   *(Set `"harness"` to `"codex"`, `"gemini"`, `"cursor"`, or `"generic"`, and `"box"` to `"node"` or `"python"`. A repo that can't run in a container leaves `"box"` out and says why instead: `"no_box": "<reason>"`. Project code then runs on your machine, as you.)*
-2. Install the harness-neutral core, wire git hooks, and generate `AGENTS.md`:
-   ```bash
-   python "<path to mandos>/kit/scripts/factory.py" upgrade "<path to mandos>/kit" --core-only --apply
-   git config core.hooksPath .githooks
-   python scripts/factory.py adapter --write
-   ```
-3. Put your stack's commands in `scripts/gate.cmd` (fast: lint, types, tests that print their names), `scripts/gate.deps.cmd` (dependency audit), and `scripts/gate.full.cmd` (full suite, `semgrep`, build). The files ship with an Expo/pnpm example; [`docs/guide.md`](docs/guide.md) §6 has a line for each common stack.
-4. Read and approve the files that decide what runs in this repo, then build the box image (only with `"box"` set):
-   ```bash
-   python scripts/factory.py trust            # lists them: instruction files, settings, .factory.json, gate*.cmd, verify.cmd,
-                                              # the kit's scripts and hooks, the box's files, workflows
-   python scripts/factory.py trust --accept   # after you have read them
-   bash scripts/box.sh build
-   ```
-   *(The approval is signed with your own key and kept outside git, so a clone approves nothing; until you approve, and after any of these files is new, changed or deleted, the gate, the box, `verify` and `second-opinion` refuse to run.)*
-5. Install the box's dependencies (only with `"box"` set), verify your setup, run the adoption gate, and commit:
-   ```bash
-   bash scripts/box.sh install
-   bash scripts/gate.sh --check
-   python scripts/factory.py doctor
-   FACTORY_UNLOCK=1 bash scripts/gate.sh init && git add -A && git commit -m "chore: add mandos"
-   ```
-   *(`python` is `python3` on most macOS and Linux systems. On Windows, run `git add -A && git update-index --chmod=+x .githooks/pre-commit .githooks/pre-merge-commit .githooks/commit-msg scripts/*.sh` before the last line, so the hooks also run for teammates on macOS and Linux.)*
-
-### Option B: Claude Code (core + subagents, skills, hooks & optional mods)
-
-1. Clone this repository locally. You need Claude Code 2.1.319+ (`claude --version`).
-2. Open Claude Code in your target project and run:
-   ```text
-   Read "<path to mandos>/kit/INSTALL.md" and install the kit in this repo.
-   ```
-3. Answer the setup prompts to configure your stack gate, Docker box, model preset, and optional UI mods (`question-timeout` and `next-step`).
-
-### Updating an existing project
-
-```bash
-python scripts/factory.py upgrade "<path to mandos>/kit" --apply
-```
-*(Add `--core-only` if you maintain a non-Claude repo without `.claude/`.)*
-
----
-
-## Docs
-
-Start with the full walkthrough in [`docs/guide.md`](docs/guide.md), or jump to a single topic in [`docs/`](docs/README.md):
-
-| Guide | Topic |
-|---|---|
-| [`docs/harnesses.md`](docs/harnesses.md) | Running mandos with Codex, Gemini CLI, Cursor, or any generic harness |
-| [`docs/verification.md`](docs/verification.md) | Invariants, fail-first `--red`, review validity, reviewer evals, observe mode |
-| [`docs/design-review.md`](docs/design-review.md) | Architecture audits, version-checked specs, decision records, official-doc research |
-| [`docs/independence.md`](docs/independence.md) | Critical leader, blind challenger, overruling tradeoffs, kit notes |
-| [`docs/questions.md`](docs/questions.md) | Batched questions, advisor parking, and `question-timeout` |
-| [`docs/unattended.md`](docs/unattended.md) | Overnight `/factory-auto` runs, stop checks, and morning review |
-| [`docs/outside-folders.md`](docs/outside-folders.md) | Mounting read-only external data (weights, media) safely into the box |
-| [`docs/next-step.md`](docs/next-step.md) | Optional `next-step` prompt buttons mod for Claude Code |
-
 <details>
-<summary>Where the ideas come from</summary>
+<summary><strong>Where the ideas come from</strong></summary>
 
-- **The Claude Code team**: [How the Claude Code team does code review](https://claude.dev/blog/solving-code-review-at-anthropic/) (tiered findings, per-project `REVIEW.md`, targeted re-checks, finding verification, risk-sized human review) and [How the Claude Code team thinks about verification](https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification/) (property tests, observe mode, reviewer evals).
+None of these ideas were invented in a vacuum — they come from teams shipping seriously with coding agents, assembled into one repo and kept only when they earn their keep:
+
+- **The Claude Code team**: [How the Claude Code team does code review](https://claude.dev/blog/solving-code-review-at-anthropic/) and [How the Claude Code team thinks about verification](https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification/).
 - **Anthropic**: [Best practices for Claude Code](https://code.claude.com/docs/en/best-practices) (separate builder and fresh-context reviewer).
-- **Lauren Tan**: *All Code Is Slop (Except Mine)* (turn every correction into a deterministic check, no escape hatches, feature maps, evidence-first review, property tests, user-like exploration).
-- **Addy Osmani**: Critical thinking & anti-rubber-stamping practices (blind spots, explicit assumptions, comprehension checks).
+- **Lauren Tan**: *All Code Is Slop (Except Mine)* (turn corrections into deterministic checks, no escape hatches, feature maps, property tests).
+- **Addy Osmani**: Anti-rubber-stamping practices (blind spots, explicit assumptions, comprehension checks).
 - **Cursor's [pstack](https://github.com/cursor/plugins)**: Model checking for order/timing rules and guarding against vacuous passes.
 - **Chainguard Harness**: Probing the running app instead of only reading static code.
 - **Expo EAS Simulator & agent-device**: Mobile E2E testing across Android and iOS.
@@ -241,24 +227,37 @@ Start with the full walkthrough in [`docs/guide.md`](docs/guide.md), or jump to 
 
 ---
 
-## Testing status & TODO
+## Docs
 
-- **Verified end-to-end:** **Claude Code** (daily use on Windows + Docker + web/mobile), **Antigravity / Gemini** (core install, Docker box, fail-first `--red`, adversarial gates, clean export), and **Linux CI** (Python 3.9 & 3.12 + Docker).
-- **Still to test live:** **Codex CLI**, **Cursor** (and newer editor rebrands), and **macOS** live Docker runs.
+Start with the full walkthrough in [`docs/guide.md`](docs/guide.md), or jump straight to a topic:
 
----
-
-## Roadmap
-
-Planned for the next versions, roughly in this order:
-
-- **Adopt it in steps**: three levels instead of all at once: *Safety Net* (gate, git hooks, CI), *Structured Delivery* (specs, task files, reviews), *Full Factory* (parallel builders, device tests, autopilot).
-- **Package cooldown by default**: new dependency versions wait before they can be installed, and build scripts need an allowlist (`pnpm` `minimumReleaseAge` and `strictDepBuilds`, and the equivalents elsewhere).
-- **Other sandboxes than Docker**: optional OS-level and microVM backends for the box (`sbx`, `srt`, `nono`).
-- **Deeper adapters for other agents**: native hooks, roles, and session reports for Codex, Gemini CLI, and Cursor, so more than the core carries over.
-- **A modular `factory.py`**: split into modules for development, still shipped as the single standard-library file you can read and vendor.
+| Guide | What it covers |
+|---|---|
+| [`docs/harnesses.md`](docs/harnesses.md) | Setup for Codex, Gemini CLI, Cursor, and generic harnesses |
+| [`docs/verification.md`](docs/verification.md) | Invariants, fail-first `--red`, review validity, reviewer evals, observe mode |
+| [`docs/design-review.md`](docs/design-review.md) | Architecture audits, version-checked specs, decision records, official-doc research |
+| [`docs/independence.md`](docs/independence.md) | Critical leader, blind challenger, overruling tradeoffs, kit notes |
+| [`docs/questions.md`](docs/questions.md) | Batched questions, advisor parking, and `question-timeout` |
+| [`docs/unattended.md`](docs/unattended.md) | Overnight `/factory-auto` runs, stop checks, and morning review |
+| [`docs/outside-folders.md`](docs/outside-folders.md) | Mounting read-only external data (weights, media) safely into the box |
+| [`docs/next-step.md`](docs/next-step.md) | Optional `next-step` prompt buttons mod for Claude Code |
 
 ---
 
-**Status:** Early (`0.1.3`), used daily, still evolving.  
-**License:** MIT. See [LICENSE](LICENSE).
+## Testing status & Roadmap
+
+- **Verified end-to-end:** **Claude Code** (daily use on Windows + Docker + web/mobile), **Antigravity / Gemini** (core install, Docker box, `--red`, adversarial gates, clean export), and **Linux CI** (Python 3.9 & 3.12 + Docker, 1,430+ self-tests).
+- **Still to test live:** **Codex CLI**, **Cursor**, and **macOS** live Docker runs.
+
+**Next on the roadmap:**
+- **Progressive 3-level adoption:** *Safety Net* (gate, hooks, CI) → *Structured Delivery* (specs, task files, reviews) → *Full Factory* (parallel builders, device tests, autopilot).
+- **Package cooldown defaults:** Wait periods for newly published packages + build-script allowlists (`pnpm minimumReleaseAge` / `strictDepBuilds`).
+- **Additional sandboxes:** Optional OS-level and microVM backends alongside Docker (`sbx`, `srt`, `nono`).
+- **Deeper non-Claude adapters:** Native hooks, roles, and session reports for Codex, Gemini CLI, and Cursor.
+- **Modular `factory.py`:** Split into development modules while still shipping as a single zero-dependency stdlib file.
+
+---
+
+**Status:** Early (`0.1.3`), used daily, actively evolving.  
+**License:** MIT — see [LICENSE](LICENSE).  
+**Security:** See [SECURITY.md](SECURITY.md) for responsible disclosure.

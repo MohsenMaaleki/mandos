@@ -133,7 +133,8 @@ The model of each role comes from the project's preset (`python scripts/factory.
 - **Device tester** (`device-tester`): drives the emulator/phone through `scripts/device.sh` against
   `.tasks/<feature>.checks.md`, writes a PASS/FAIL table with evidence, returns one line.
 - **Web tester** (`web-tester`, 30 turns): for web UIs, renders the leader's running localhost
-  dev server in headless Chromium through `scripts/web.sh` (desktop + mobile shots in `.tasks/web/`, console/page
+  dev server in headless Chromium (or installed Chrome/Edge automatically; override via `WEB_BROWSER_CHANNEL` /
+  `"web_browser_channel"`) through `scripts/web.sh` (desktop + mobile shots in `.tasks/web/`, console/page
   errors, failed or blocked requests, horizontal overflow, broken images, unlabeled controls), writes
   `.tasks/<name>.web.md` and returns `WEB=<PASS|FAIL|ERROR> checked=<n> failed=<ids|none> shots=<n> file=...`. It never
   edits app code and reaches nothing but loopback addresses.
@@ -386,13 +387,13 @@ ones; `challenge-eval score` says whether it objected to the flaws and stayed qu
 count. The leader shows the open ones at the end of a feature, with `"read_sample"` files (default 3) for you to
 read, so you can judge what the factory produces.
 
-`python scripts/factory.py tidy [--apply]` clears what is settled, so the files a spec reads hold only what still
+`python scripts/factory.py tidy [--apply] [--days <N>]` clears what is settled, so the files a spec reads hold only what still
 counts: decision records superseded more than 90 days ago move to `docs/decisions-archive.md`, kit notes closed
 more than 30 days ago and architecture problems marked fixed are removed (all of it stays in git history), and so are
-gate logs, review packs and screenshots in `.tasks/` older than `"tidy_tasks_days"` (default 30; not the open
+gate logs, review packs, screenshots, and `.tasks/apk/` binaries older than `"tidy_tasks_days"` (default 30, or `--days <N>`; not the open
 feature's or a stacked, unmerged `feat/*` feature's, nor a screenshot or recording an open `.device.md`/`.web.md`
-result table cites; these are gone for good). It only reports what needs a person: a note open for 90 days and seen once, a record past its review date, a review
-check nothing has triggered. `tidy --apply` is optional: the leader runs it when you ask, or on `ship --milestone`,
+result table cites; empty subdirectories under `.tasks/{web,device,apk}/` are pruned too). It reports without touching: a note open for 90 days and seen once, a record past its review date, a review
+check nothing has triggered, and `.tasks/` disk usage over `"tidy_tasks_warn_mb"` (default 50 MB). `tidy --apply` is optional: the leader runs it when you ask, or on `ship --milestone`,
 not at every ship.
 
 `docs/architecture.md` (committed, leader-owned; `/factory-architecture` writes it once per project,
