@@ -154,12 +154,48 @@ def parse_graph(spec_text):
     return tasks
 
 
-def active_spec(root):
+def state_feature(root):
+    """(slug, spec_rel, branch) from `.tasks/STATE.md`, tolerating both `Feature: docs/specs/<f>.md` and
+    `Feature: <f>   Spec: docs/specs/<f>.md   Branch: feat/<f>` layouts."""
     sp = root / ".tasks" / "STATE.md"
-    if sp.is_file():
-        m = re.search(r"^Feature:\s*(\S+\.md)", read(sp), re.M)
-        if m and (root / m.group(1)).is_file():
-            return root / m.group(1)
+    if not sp.is_file():
+        return "", "", ""
+    text = read(sp)
+    spec_rel = ""
+    sm = re.search(r"(?:^|[ \t])Spec:\s*`?([^\s`()]+?\.md)`?", text, re.M)
+    if sm:
+        cand = norm(sm.group(1))
+        if ".." not in cand and not os.path.isabs(cand):
+            spec_rel = cand
+    slug = ""
+    fm = re.search(r"^Feature:\s*`?([^\s`]+)`?", text, re.M)
+    if fm:
+        raw = fm.group(1).strip().rstrip(",;")
+        if raw and raw.lower() not in ("-", "none", "n/a"):
+            if raw.endswith(".md"):
+                cand = norm(raw)
+                if not spec_rel and ".." not in cand and not os.path.isabs(cand):
+                    spec_rel = cand
+                slug = cand.rsplit("/", 1)[-1][:-3]
+            else:
+                slug = raw.rsplit("/", 1)[-1]
+    if spec_rel and not slug:
+        slug = spec_rel.rsplit("/", 1)[-1][:-3]
+    if slug and not spec_rel:
+        guess = f"docs/specs/{slug}.md"
+        if (root / guess).is_file():
+            spec_rel = guess
+    bm = re.search(r"(?:^|[ \t])Branch:\s*`?([^\s`()]+)`?", text, re.M)
+    branch = bm.group(1).strip().rstrip(",;") if bm else ""
+    if branch.lower() in ("-", "none", "n/a"):
+        branch = ""
+    return slug, spec_rel, branch
+
+
+def active_spec(root):
+    _, spec_rel, _ = state_feature(root)
+    if spec_rel and (root / spec_rel).is_file():
+        return root / spec_rel
     d = root / "docs" / "specs"
     specs = [p for p in d.glob("*.md") if not p.name.startswith("_")] if d.is_dir() else []
     pool = [p for p in specs if re.search(r"^Status:\s*approved", read(p), re.M)] or specs
@@ -891,10 +927,19 @@ def known_tasks(root):
         if sp and sp.is_file():
             ids |= {t["id"] for t in parse_graph(read(sp))}
         f = root / REVIEW_LOG
+        cur_feat = state_feature(root)[0]
         for l in (read(f).splitlines() if f.is_file() else []):
-            m = re.match(r"^\S+ \.tasks/([\w.\-]+)\.(?:review|sec|ui)\.md \S+ \S+$", l.strip())
-            if m:
-                ids.add(m.group(1))
+            row = parse_review_row(l)
+            if not row:
+                continue
+            _, path, _, _, feat = row
+            m = re.match(r"^\.tasks/([\w.\-]+)\.(?:review|sec|ui)\.md$", path)
+            if not m:
+                continue
+            nm = m.group(1)
+            if cur_feat and ID_RE.fullmatch(nm) and feat and feat != cur_feat:
+                continue
+            ids.add(nm)
     except Exception:
         pass
     return ids
@@ -1899,7 +1944,8 @@ def outside_write(root, cmd, cwd=None):
             targets += [(head, x) for x in plain if not (head == "sed" and x is plain[0])]
         targets += [(head, x) for x in args if re.match(r"^(?:of|--output|--target-directory|-t)=", x.strip("'\""))]
         if head in MAY_WRITE:
-            targets += [(head, x) for x in args if re.match(r"^['\"]?(?:/|~|\\|[A-Za-z]:|\.\.)", x) or "/" in x.strip("'\"").lstrip("./")[:1]]
+            sep = sort_sep_indices(head, args)
+            targets += [(head, x) for idx, x in enumerate(args) if idx not in sep and (re.match(r"^['\"]?(?:/|~|\\|[A-Za-z]:|\.\.)", x) or "/" in x.strip("'\"").lstrip("./")[:1])]
     targets += [(">", m.group(2)) for m in re.finditer(r"(?<![<>=\-])(?:\d|&)?>{1,2}\|?[ \t]*([\"']?)([^\s;|&()<>\"']+)\1", cmd)]
     for head, t in targets:
         word = t.strip("'\"").split("=", 1)[-1] if re.match(r"^(?:of|--output|--target-directory|-t)=", t.strip("'\"")) else t.strip("'\"")
@@ -1974,69 +2020,109 @@ def reaches(form, targets, pattern=False):
     return False
 
 
-def pattern_args(head, args):
-    """The arguments of sed / grep / rg that are positively the script or pattern, read from the options the way GNU
-    getopt reads them; [] (every word judged as a path) whenever that can't be read with certainty: an abbreviated long
-    option, an unknown option that ends a short cluster, or `sed` editing files in place."""
+def pattern_arg_positions(head, args):
+    """`(pat_indices, pat_inline)` for sed / grep / rg: indices in `args` whose whole argument is positively the script or
+    pattern (`pat_indices`), plus inline flag-pattern args `{idx: pat_text}` (`-ePAT`, `--regexp=PAT`). Returns `(set(), {})`
+    (every word judged as a path) whenever option parsing is ambiguous (an abbreviated long option, or `sed -i`).
+    Positional tracking prevents `grep -e / /` from exempting the path operand just because its text equals the pattern."""
     if head not in ("sed", "grep", "egrep", "fgrep", "rg"):
-        return []
+        return set(), {}
     longs = {"--expression": "e", "--regexp": "e", "--file": "f", "--in-place": "i"}
-    pats, operands, explicit, from_file, in_place, i = [], [], False, False, False, 0
+    val_longs = {
+        "grep": {"--after-context", "--before-context", "--context", "--max-count", "--directories", "--devices",
+                 "--binary-files", "--label", "--include", "--exclude", "--exclude-from", "--exclude-dir"},
+        "egrep": {"--after-context", "--before-context", "--context", "--max-count", "--directories", "--devices",
+                  "--binary-files", "--label", "--include", "--exclude", "--exclude-from", "--exclude-dir"},
+        "fgrep": {"--after-context", "--before-context", "--context", "--max-count", "--directories", "--devices",
+                  "--binary-files", "--label", "--include", "--exclude", "--exclude-from", "--exclude-dir"},
+        "rg": {"--after-context", "--before-context", "--context", "--max-count", "--glob", "--iglob", "--type",
+               "--type-not", "--max-depth", "--max-filesize", "--max-columns", "--threads", "--encoding", "--replace"},
+    }.get(head, set())
+    val_shorts = {"grep": "ABCmdD", "egrep": "ABCmdD", "fgrep": "ABCmdD", "rg": "ABCmMgtTjdEr"}.get(head, "")
+    pat_idx, pat_inline, operands, explicit, from_file, in_place, i = set(), {}, [], False, False, False, 0
     while i < len(args):
         a = args[i].strip("'\"")
         nxt = args[i + 1] if i + 1 < len(args) else None
         if a == "--":
-            operands += args[i + 1:]
+            operands += list(range(i + 1, len(args)))
             break
         if a.startswith("--"):
             name, eq, val = a.partition("=")
             kind = longs.get(name)
             if kind is None and any(full.startswith(name) for full in longs) and len(name) > 2:
-                return []  # an abbreviation (`--expr=`): GNU takes it, so this guard can't be sure which word is what
+                return set(), {}  # an abbreviation (`--expr=`): GNU takes it, so this guard can't be sure which word is what
             if kind == "e":
                 explicit = True
                 if eq:
-                    pats.append(val)
+                    pat_inline[i] = val
                 elif nxt is not None:
-                    pats.append(nxt)
+                    pat_idx.add(i + 1)
                     i += 1
             elif kind == "f":
                 from_file = True
-                if not eq:
+                if not eq and nxt is not None:
                     i += 1
             elif kind == "i":
                 in_place = True
+            elif name in val_longs:
+                if not eq and nxt is not None:
+                    i += 1
             i += 1
             continue
         if a.startswith("-") and len(a) > 1:
-            # a short cluster, letter by letter: `e` and `f` take the rest of the word, or the next word
+            # a short cluster, letter by letter: `e`, `f` and value-taking options take the rest of the word or the next word
             j, took_next = 1, False
             while j < len(a):
                 ch = a[j]
                 if ch in "ef":
                     rest = a[j + 1:]
-                    value = rest if rest else nxt
                     if ch == "e":
                         explicit = True
-                        if value is not None:
-                            pats.append(value)
+                        if rest:
+                            pat_inline[i] = rest
+                        elif nxt is not None:
+                            pat_idx.add(i + 1)
                     else:
                         from_file = True
-                    took_next = not rest
+                    took_next = not rest and nxt is not None
                     break
                 if ch == "i" and head == "sed":
                     in_place = True  # sed's -i takes an optional suffix glued to it: the rest of the word is that
                     break
+                if ch in val_shorts:
+                    rest = a[j + 1:]
+                    took_next = not rest and nxt is not None
+                    break
                 j += 1
             i += 2 if took_next else 1
             continue
-        operands.append(args[i])
+        operands.append(i)
         i += 1
     if in_place and head == "sed":
-        return []  # sed -i writes every file it names: no word of it is exempt from the path checks
+        return set(), {}  # sed -i writes every file it names: no word of it is exempt from the path checks
     if not explicit and not from_file and operands:
-        pats.append(operands[0])
-    return pats
+        pat_idx.add(operands[0])
+    return pat_idx, pat_inline
+
+
+def sort_sep_indices(head, args):
+    """For `sort`, argument indices holding `-t <sep>` (a field separator like `/`, never a directory path)."""
+    if head != "sort":
+        return set()
+    sep_idx, i = set(), 0
+    while i < len(args):
+        a = args[i].strip("'\"")
+        if a == "--":
+            break
+        if a == "-t" or a == "--field-separator":
+            if i + 1 < len(args):
+                sep_idx.add(i + 1)
+                i += 2
+                continue
+        elif a.startswith("-t") or a.startswith("--field-separator="):
+            sep_idx.add(i)
+        i += 1
+    return sep_idx
 
 
 PURE_READERS = {"cat", "grep", "egrep", "fgrep", "rg", "head", "tail", "less", "more", "wc", "ls", "dir", "diff", "stat", "file",
@@ -2083,21 +2169,29 @@ def word_refusal(root, cmd):
             if any(reaches(f, targets) for f in forms):
                 return kit_msg
     for head, args, raw in segments(cmd):
-        words = shell_words(" ".join([raw] + args))
-        pattern_words = {t for w in pattern_args(head, args) for t, _ in shell_words(w)}   # split the way the words below are
+        pat_idx, pat_inline = pattern_arg_positions(head, args)
+        sep_idx = sort_sep_indices(head, args)
+        tagged = [(w, f, False, False) for w, f in shell_words(raw)]
+        for idx, arg in enumerate(args):
+            if idx in pat_idx:
+                tagged += [(w, f, True, False) for w, f in shell_words(arg)]
+            elif idx in pat_inline:
+                tagged += [(w, f, True, False) for w, f in shell_words(pat_inline[idx])]
+            else:
+                is_sep = idx in sep_idx
+                tagged += [(w, f, False, is_sep) for w, f in shell_words(arg)]
         runs_kit = head in ("bash", "sh", "python", "python3", "py") or re.sub(r"/+", "/", norm(raw)).lstrip("./") in KIT_SCRIPTS
-        for word, forms in words:
+        for word, forms, is_pattern, is_sep in tagged:
             clean = word.strip("'\"")
             hidden = any(re.search(r"[*?\[{]", f) or f != clean for f in forms)
             comps = [path_comps(f) for f in forms]
-            is_pattern = word in pattern_words
             if hidden and not (is_pattern and re.search(r"[*?\[]", word)) and \
                     any(any(fnmatch.fnmatchcase(".git", x) for x in c) for c in comps):
                 return ("Agents never touch `.git/` (a config or hook there runs later with the leader's rights), "
                         "however it is spelled.")
             if hidden and not (is_pattern and re.search(r"[*?\[]", word)) and any(c and (fnmatch.fnmatchcase(".env", c[-1]) or fnmatch.fnmatchcase(".env.local", c[-1])) for c in comps):
                 return "Agents don't read secret files (.env...), by a wildcard or an escape either. Use .env.example for names."
-            if head in SEARCHERS and any(posixpath.normpath(f.lower().replace("\\", "/")) in roots for f in forms if f):
+            if head in SEARCHERS and not is_pattern and not is_sep and any(posixpath.normpath(f.lower().replace("\\", "/")) in roots for f in forms if f):
                 return ("Agents don't search or list the home folder or a drive root: the kit's key and your keys live "
                         "there. Name the folder in the repository you need.")
             if not any(reaches(f, targets, is_pattern) for f in forms):
@@ -3169,6 +3263,25 @@ def doctor(root):
     last = (out.strip().splitlines() or [""])[-1]
     add("OK" if "GATE=CHECK ok" in last else "FAIL", "gate tools", "all found" if "GATE=CHECK ok" in last
         else "; ".join(l.strip() for l in out.splitlines() if l.startswith(("MISSING", "GATE=")))[:300])
+    tf = root / TELEMETRY_LOG
+    if tf.is_file():
+        recent_g = []
+        for tl in read(tf).splitlines()[-400:]:
+            try:
+                ev = json.loads(tl)
+            except Exception:
+                continue
+            if isinstance(ev, dict) and ev.get("ev") == "gate" and ev.get("mode") == "task" and isinstance(ev.get("secs"), (int, float)):
+                recent_g.append(int(ev["secs"]))
+        recent_g = recent_g[-20:]
+        if len(recent_g) >= 3:
+            avg_s = sum(recent_g) / len(recent_g)
+            if avg_s > 90:
+                gcmd = first_cmd(root / "scripts" / "gate.cmd")
+                hint = ("add `-n auto` (pytest-xdist) and `-m \"not slow\"` in scripts/gate.cmd"
+                        if "pytest" in gcmd and not re.search(r"(?:^|\s)(?:-n\b|--numprocesses\b)", gcmd)
+                        else "parallelize test workers in scripts/gate.cmd and move slow/full suites to scripts/gate.full.cmd")
+                add("WARN", "gate speed", f"last {len(recent_g)} task gates averaged {avg_s:.0f}s (max {max(recent_g)}s; target <=45s) — {hint}")
     rc, out = run(["docker", "version", "--format", "{{.Server.Version}}"], timeout=10)
     docker_ok = rc == 0
     add("OK" if docker_ok else "WARN", "Docker", out.strip()[:40] if docker_ok else "not running or not installed (the box needs it)")
@@ -5716,9 +5829,9 @@ def gate_spec(root, name, mode):
     if tf.is_file():
         head = read(tf)
         cands += re.findall(r"^Spec:\s*`?([^\s`]+\.md)", head, re.M) + re.findall(r"^Read first:[^\n]*?(docs/specs/[\w.\-/]+\.md)", head, re.M)
-    sp = root / ".tasks" / "STATE.md"
-    if sp.is_file():
-        cands += re.findall(r"^Feature:\s*(\S+\.md)", read(sp), re.M)
+    _, spec_rel, _ = state_feature(root)
+    if spec_rel:
+        cands.append(spec_rel)
     return next((root / c for c in cands if ".." not in c and not os.path.isabs(c) and (root / c).is_file()), None)
 
 
@@ -6214,14 +6327,57 @@ def cfg_int(root, key, default):
         return default
 
 
+def parse_review_row(line):
+    """Parse one line of `.tasks/reviews.log` into `(when, path, verdict, tree, feat)` or None.
+    Accepts both legacy 4-column rows and feature-scoped 5-column rows (`feat=<slug>`)."""
+    r = line.split()
+    if len(r) == 4:
+        return r[0], r[1], r[2], r[3], ""
+    if len(r) == 5 and r[4].startswith("feat="):
+        return r[0], r[1], r[2], r[3], r[4][5:]
+    return None
+
+
+def _review_rows(root, name=None):
+    """Parsed rows from `.tasks/reviews.log`, scoped to the active feature for task IDs (`T01`, `DASH-01`, ...)
+    so a new feature never inherits an earlier feature's CHANGES count or stale tree."""
+    f = root / REVIEW_LOG
+    raw = [row for l in (read(f).splitlines() if f.is_file() else []) for row in (parse_review_row(l),) if row]
+    if name is None:
+        return raw
+    targets = {f".tasks/{name}.review.md", f".tasks/{name}.sec.md", f".tasks/{name}.ui.md"}
+    is_task = bool(ID_RE.fullmatch(name))
+    cur_feat = state_feature(root)[0] if is_task else ""
+    matched = [r for r in raw if r[1] in targets]
+    if not (is_task and cur_feat):
+        return matched
+    # Exclude rows explicitly tagged with a different feature. For legacy untagged rows (feat == ""), keep them only
+    # when the current feature has no tagged rows for that path yet AND the task wasn't already archived without a live file.
+    tagged_paths = {r[1] for r in matched if r[4] == cur_feat}
+    arch_dir = root / ".tasks" / "archive"
+    archived_task = arch_dir.is_dir() and any(arch_dir.rglob(f"{name}.*"))
+    out = []
+    for row in matched:
+        _, path, _, _, feat = row
+        if feat:
+            if feat == cur_feat:
+                out.append(row)
+        else:
+            if path in tagged_paths:
+                continue
+            if archived_task and not (root / path).is_file():
+                continue
+            out.append(row)
+    return out
+
+
 def review_rounds(root, name):
     """How many review rounds of a task or feature asked for changes: CHANGES verdicts on record, the most of its review,
     security review, and UI review (each round of one counts once: a verdict is recorded once per tree)."""
-    f, n = root / REVIEW_LOG, {}
-    for l in (read(f).splitlines() if f.is_file() else []):
-        r = l.split()
-        if len(r) == 4 and r[1] in (f".tasks/{name}.review.md", f".tasks/{name}.sec.md", f".tasks/{name}.ui.md") and r[2] == "CHANGES":
-            n[r[1]] = n.get(r[1], 0) + 1
+    n = {}
+    for _, path, verdict, _, _ in _review_rows(root, name):
+        if verdict == "CHANGES":
+            n[path] = n.get(path, 0) + 1
     return max(n.values(), default=0)
 
 
@@ -6259,31 +6415,33 @@ def review_note(root, path, verdict):
     # The tree the reviewer was shown (its pack), so an edit made while it read can't pass as reviewed. A pack counts for
     # the first verdict after it only: a re-check gets no new pack, and is bound to the tree now, as is a review without one.
     f = root / REVIEW_LOG
-    rows = [l.split() for l in read(f).splitlines()] if f.is_file() else []
+    rows = _review_rows(root)
+    cur_feat = state_feature(root)[0]
+    scope = [r for r in rows if r[1] == path and (not cur_feat or not r[4] or r[4] == cur_feat)]
     pack = root / re.sub(r"\.(review|sec|ui)\.md$", ".pack.md", path)
     m = re.search(r"(?m)^Tree: ([0-9a-f]{40})$", read(pack)[:2000]) if pack.is_file() else None
-    used = m and any(len(r) == 4 and r[1] == path and r[3] == m.group(1) for r in rows)
+    used = m and any(r[3] == m.group(1) for r in scope)
     tree = m.group(1) if m and not used else current_tree(root)
     if not tree:
         return
-    last = [r for r in rows if len(r) == 4 and r[1] == path][-1:]
-    if not last or last[0][2:] != [verdict, tree]:
+    last = scope[-1:]
+    if not last or (last[0][2], last[0][3], last[0][4]) != (verdict, tree, cur_feat):
+        suffix = f" feat={cur_feat}" if cur_feat else ""
         with open(f, "a", encoding="utf-8", newline="\n") as h:
-            h.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {path} {verdict} {tree}\n")
-        log_telemetry(root, "review", path=path, verdict=verdict, round=sum(1 for r in rows if len(r) == 4 and r[1] == path) + 1)
+            h.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {path} {verdict} {tree}{suffix}\n")
+        log_telemetry(root, "review", path=path, verdict=verdict, round=len(scope) + 1)
 
 
 def review_status(root, name):
     """Does the last review of a task or feature still cover the code? VOID when files other than docs changed since.
     Task reviews are scoped to the task's `Owns` (when known) and are also satisfied when the open feature's own
     approved review of the same kind already covers the current tree."""
-    f, rows, all_rows = root / REVIEW_LOG, {}, {}
-    for l in (read(f).splitlines() if f.is_file() else []):
-        r = l.split()
-        if len(r) == 4:
-            all_rows[r[1]] = r
-            if r[1] in (f".tasks/{name}.review.md", f".tasks/{name}.sec.md", f".tasks/{name}.ui.md"):
-                rows[r[1]] = r
+    all_rows = {}
+    for row in _review_rows(root):
+        all_rows[row[1]] = row
+    rows = {}
+    for row in _review_rows(root, name):
+        rows[row[1]] = row
     now = current_tree(root)
     cap, rounds = cfg_int(root, "max_review_rounds", 2), review_rounds(root, name)
     capped = bool(cap and rounds >= cap and review_forced_round(root, name) < rounds)
@@ -6292,13 +6450,9 @@ def review_status(root, name):
         return f"REVIEW=NONE name={name}{rtxt} (no review of it is on record here)", 0
     is_task = bool(ID_RE.fullmatch(name))
     owns = task_owns(root, name, from_spec=True) if is_task else []
-    feat_name = ""
-    if is_task:
-        sp = root / ".tasks" / "STATE.md"
-        fm = re.search(r"^Feature:\s*(\S+)\.md", read(sp), re.M) if sp.is_file() else None
-        feat_name = fm.group(1).rsplit("/", 1)[-1] if fm else ""
+    feat_name = state_feature(root)[0] if is_task else ""
     lines, void = [], 0
-    for path, (when, _, verdict, tree) in sorted(rows.items()):
+    for path, (when, _, verdict, tree, _) in sorted(rows.items()):
         kind = path.rsplit(".", 2)[-2]  # review | sec | ui
         if is_task and feat_name and feat_name != name:
             frow = all_rows.get(f".tasks/{feat_name}.{kind}.md")
@@ -6395,13 +6549,8 @@ def review_block(root, cmd):
     """Why the leader's commit or pull request is refused: the review of what it lands no longer covers the code. None otherwise."""
     name = None
     if re.search(r"(?:^|[\s;&|(])gh\s+pr\s+create\b", cmd):
-        sp = root / ".tasks" / "STATE.md"
-        st = read(sp) if sp.is_file() else ""
-        m = re.search(r"^Feature:\s*(\S+)\.md", st, re.M)
-        if m:
-            cand = m.group(1).rsplit("/", 1)[-1]
-            bm = re.search(r"^Branch:\s*(\S+)", st, re.M)
-            state_branch = bm.group(1).strip("`") if bm else ""
+        cand, _, state_branch = state_feature(root)
+        if cand:
             hm = re.search(r"(?:--head|-H)(?:=|\s+)['\"]?([^\s'\"]+)", cmd)
             br = hm.group(1) if hm else git(root, "rev-parse", "--abbrev-ref", "HEAD")[1].strip()
             on_feat = bool(br and (br == f"feat/{cand}" or (state_branch and br == state_branch)))
@@ -7204,6 +7353,7 @@ def _days_since(date):
 
 TASK_LOG_RE = re.compile(r"(?i)\.(?:gate\.log|pack\.md|png|jpe?g|webp|mp4)$")  # what piles up at the top of .tasks/
 TASK_SHOT_RE = re.compile(r"(?i)\.(?:png|jpe?g|webp|mp4|xml)$")                # and in .tasks/device/ and .tasks/web/
+TASK_BIN_RE = re.compile(r"(?i)\.(?:apk|aab|ipa|zip|tar\.gz|tgz)$")            # and in .tasks/apk/
 
 
 def stale_task_files(root, days):
@@ -7256,8 +7406,10 @@ def stale_task_files(root, days):
         return any(low == c or low.startswith(c + "/") for c in cited)
 
     found = [(p, TASK_LOG_RE) for p in td.iterdir()]
-    for sub in ("device", "web"):  # os.walk doesn't follow links
-        found += [(Path(dp) / n, TASK_SHOT_RE) for dp, _, fns in os.walk(td / sub) if not (td / sub).is_symlink() for n in fns]
+    for sub, rx in (("device", TASK_SHOT_RE), ("web", TASK_SHOT_RE), ("apk", TASK_BIN_RE)):  # os.walk doesn't follow links
+        sdir = td / sub
+        if sdir.is_dir() and not sdir.is_symlink():
+            found += [(Path(dp) / n, rx) for dp, _, fns in os.walk(sdir) for n in fns]
     for p, rx in found:
         try:
             if p.is_symlink() or not p.is_file():
@@ -7274,16 +7426,42 @@ def stale_task_files(root, days):
     return sorted(out, key=lambda x: x[1])
 
 
-def tidy(root, apply=False):
+def _tasks_disk_usage(root):
+    """(total_bytes, [(subdir_name, bytes), ...]) for `.tasks/`, skipping symlinks."""
+    td = root / ".tasks"
+    if not td.is_dir() or td.is_symlink():
+        return 0, []
+    by_sub, total = {}, 0
+    for dp, _, fns in os.walk(td):
+        rel_dp = norm(os.path.relpath(dp, td))
+        top = rel_dp.split("/", 1)[0] if rel_dp != "." else "(root)"
+        for fn in fns:
+            fp = Path(dp) / fn
+            try:
+                if fp.is_symlink():
+                    continue
+                sz = fp.stat().st_size
+            except OSError:
+                continue
+            total += sz
+            by_sub[top] = by_sub.get(top, 0) + sz
+    return total, sorted(by_sub.items(), key=lambda kv: -kv[1])
+
+
+def tidy(root, apply=False, days_override=None):
     """Clear what is settled, so the files a spec reads hold only what still counts. Removes: decision records superseded
     more than 90 days ago (moved to docs/decisions-archive.md), kit notes closed more than 30 days ago, architecture
-    problems marked fixed, and old bulk in .tasks/ (stale_task_files: older than "tidy_tasks_days", default 30). Reports, without touching: kit notes seen once and open for 90 days, review checks no diff
-    has triggered in 60 days, decision records past their review date. What it removes from the docs stays in git history;
-    .tasks/ is not in git, so what it removes there is gone."""
+    problems marked fixed, and old bulk in .tasks/ (stale_task_files: older than "tidy_tasks_days", default 30, or `--days N`).
+    Reports, without touching: kit notes seen once and open for 90 days, review checks no diff has triggered in 60 days,
+    decision records past their review date, and `.tasks/` disk usage over "tidy_tasks_warn_mb" (default 50 MB).
+    What it removes from the docs stays in git history; .tasks/ is not in git, so what it removes there is gone."""
     cfg = factory_cfg(root)
     def days_cfg(key, default):  # a whole number of days from 1 up; anything else (true, 0, -3, "30") is the default
         v = cfg.get(key)
         return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else default
+    if days_override is not None:
+        if not isinstance(days_override, int) or isinstance(days_override, bool) or days_override < 1:
+            return "TIDY=ERROR --days must be a positive whole number of days", 2
     keep_dr, keep_note = days_cfg("tidy_superseded_days", 90), days_cfg("tidy_closed_note_days", 30)
     lines, removed, asks = [], 0, 0
     recs = decision_records(root)
@@ -7322,11 +7500,11 @@ def tidy(root, apply=False):
                 for line in fixed:
                     atext = atext.replace(line, "", 1)
                 write_lf(af, atext)
-    days = days_cfg("tidy_tasks_days", 30)
+    days = days_override if days_override is not None else days_cfg("tidy_tasks_days", 30)
     bulk = stale_task_files(root, days)
     if bulk:
         removed += len(bulk)
-        lines.append(f"REMOVE {len(bulk)} old files in .tasks/ ({sum(b[2] for b in bulk) / 1048576:.1f} MB: gate logs, review packs, screenshots older than "
+        lines.append(f"REMOVE {len(bulk)} old files in .tasks/ ({sum(b[2] for b in bulk) / 1048576:.1f} MB: gate logs, review packs, screenshots/APKs older than "
                      f"{days} days, edit logs of finished agents): " + ", ".join(b[1] for b in bulk[:6]) + (" ..." if len(bulk) > 6 else ""))
         if apply:
             for p, _, _ in bulk:
@@ -7334,6 +7512,22 @@ def tidy(root, apply=False):
                     p.unlink()
                 except OSError:
                     pass
+            td = root / ".tasks"
+            for sub in ("device", "web", "apk"):
+                sdir = td / sub
+                if sdir.is_dir() and not sdir.is_symlink():
+                    for dp, _, _ in os.walk(sdir, topdown=False):
+                        if dp != str(sdir):
+                            try:
+                                os.rmdir(dp)
+                            except OSError:
+                                pass
+    warn_mb = days_cfg("tidy_tasks_warn_mb", 50)
+    tot_b, by_sub = _tasks_disk_usage(root)
+    if tot_b > warn_mb * 1048576:
+        asks += 1
+        top_txt = ", ".join(f".tasks/{k}={v / 1048576:.1f}MB" for k, v in by_sub[:3] if v >= 1048576) or f"{tot_b / 1048576:.1f}MB"
+        lines.append(f"ASK   .tasks/ is {tot_b / 1048576:.1f} MB (>{warn_mb} MB: {top_txt}): prune with `python scripts/factory.py tidy --apply --days 7` or lower \"tidy_tasks_days\" in .factory.json")
     for n in notes:
         if n["state"] == " " and n["seen"] == 1 and _days_since(n["date"]) > 90:
             asks += 1
@@ -7545,7 +7739,14 @@ def main(argv):
         print(msg)
         return rc
     elif cmd == "tidy":
-        msg, rc = tidy(root, "--apply" in argv)
+        d_raw = opt(argv, "--days")
+        d_ovr = None
+        if d_raw is not None:
+            try:
+                d_ovr = int(d_raw)
+            except ValueError:
+                d_ovr = -1
+        msg, rc = tidy(root, "--apply" in argv, days_override=d_ovr)
         print(msg)
         return rc
     elif cmd == "challenge-eval":

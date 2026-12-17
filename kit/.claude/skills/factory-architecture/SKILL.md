@@ -20,8 +20,8 @@ and what is wrong, so a feature doesn't build on it without knowing. Nothing in 
    entity, the trust boundaries and outside services, how it builds and runs. Cite a file for every statement.
    No findings about style. Write the headings first and each section as soon as you have read for it; after about
    20 turns stop reading and leave the rest under `Unknown:`. End with `SURVEY=DONE file=.tasks/architecture.review.md`."*
-   A repository over ~400 source files is surveyed in parts of about 250 source files or fewer, split by top folder
-   (small folders together; one large folder is one part). One reviewer per part, with the same brief plus
+   A repository over ~200 source files is surveyed in parts of about 150 source files or fewer, split by top folder
+   (small folders together; split large folders by major subfolder when over ~150 files). One reviewer per part, with the same brief plus
    *"Your part: `<folders>`, read only these"* and the file `.tasks/architecture-<part>.review.md` in both places
    (`<part>` in letters, digits and `-`; the guard refuses any name that doesn't end in `.review.md`).
    A survey that returns without its `SURVEY=` line ran out of turns: send it once (SendMessage) *"stop reading and

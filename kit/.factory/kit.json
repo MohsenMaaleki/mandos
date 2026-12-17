@@ -1,7 +1,7 @@
 {
  "kit": "mandos",
- "version": "0.1.1",
- "tested_with": "2.1.350",
+ "version": "0.1.2",
+ "tested_with": "2.1.351",
  "editable": [
   "scripts/gate.cmd",
   "scripts/gate.full.cmd",
@@ -77,14 +77,14 @@
   ".claude/agents/advisor.md": "c3a1dc9ef373ded87b8059695fd8e1e587469cdad036f6e80e3deed4d8100f0d",
   ".claude/agents/challenger.md": "acb656981116eb0e3505b77dd3bfceb9f1810071260dc3682a6694e989b93c44",
   ".claude/agents/device-tester.md": "a02f388f9c646b3bdddb32bc64a6af88373af71ee754feba2067f6ed0cb3b973",
-  ".claude/agents/implementer.md": "6b7e74635439bcc3c4c4f060ae4e20ebf34ab06ac96a58180bc44f17dc44aa3c",
+  ".claude/agents/implementer.md": "a87d4e5bc9c02aca74c5d465d7affb68191ab1ec69922080967e15af6eb620a6",
   ".claude/agents/researcher.md": "00664b8fbd71704146c789e8fc8d5924b0358ff300c06d18f180c6c7b9f0e736",
-  ".claude/agents/reviewer.md": "c006aa3c25dc00ca072b952a74439784ffd1557323312363fa4915f65a6012aa",
+  ".claude/agents/reviewer.md": "aa6c86a31062b490fc4cea0c784c0d7c36ba96705e9fe5bcf69b529cd9e8ebd8",
   ".claude/agents/security-reviewer.md": "0393451f41c2247dcac997af466a0cba4a1d604a567899bdde3e6b901b265c37",
   ".claude/agents/ui-reviewer.md": "b294f6ace11ccfebb8dfb5c275ee2d1a4cef16bafa03bb63cff6aebdd9ba52c3",
   ".claude/agents/web-tester.md": "834edc1e8b257949e3814fb47c9c14a4c1944c7bd89e6463d3cd4aeba4b30aa9",
   ".claude/settings.factory.json": "789d278470367194d918afe639b8e64230882801a65eee23e7d753b904f428e1",
-  ".claude/skills/factory-architecture/SKILL.md": "cf92c8cd091416f4eda4bca66d01437eb87a983bdcd84e27617aaf9cf47fc47a",
+  ".claude/skills/factory-architecture/SKILL.md": "9a491788af560c1da89e2f1ff9180125eb42e7d0063290baf6fc9a1d8cd08e23",
   ".claude/skills/factory-auto/SKILL.md": "f939b05e17255433e94b538c62123ce02c1d7f745338b6d9a539ab907e9afc9b",
   ".claude/skills/factory-build/SKILL.md": "63c6c7d55c144b7c9a1ac3b13928d2ebaaa510579ee52e33e37c4526b08ef892",
   ".claude/skills/factory-fix/SKILL.md": "d8e962586e8e680edd6943aa38bb3ad11eb01fc3ceb80424105f166f237818d0",
@@ -94,7 +94,7 @@
   ".claude/skills/factory-spec/SKILL.md": "9551192164e8a8018e92d5181d3b9e14857ee15226ef253c16897c32179da85b",
   ".claude/skills/factory-ui/SKILL.md": "62c5fff72903439fd9d4daba0dbf459772809a978287bf2adfd33566fe05c283",
   ".claude/unattended.json": "964c7663385ebd84bd75d8a2393d6e549eab8b92462953fd1894e0e08fba9b76",
-  ".factory/leader.md": "1bd3de2a886ad487abb0e3976de03fe0dc3ec92d3d45a37fa4053e80495ac332",
+  ".factory/leader.md": "058346ff0cbe5707a5a5249147cdc1349b1465120a687c6940b950624eb28d33",
   ".githooks/.gitattributes": "a79691a93b46e49ce460c26ef22afcc03d6eca1e63bf2edbc20e96159510f6c9",
   ".githooks/commit-msg": "d76b412d5ccb63deac0fc6374c5d78865e160f177bbe37570c37e7777897c681",
   ".githooks/pre-commit": "8872237c2a1852703207adee1bea287d85723e7ae95bcb1e0247aa9e560d6a65",
@@ -112,7 +112,7 @@
   "scripts/box/python.Dockerfile": "1102089726e2cdf6abf645c0db25511604894f43df3760e7181f556580345d17",
   "scripts/box.sh": "47e73895a06370f7a6fdaf422e3ce00679cd739775f63b4d52d3150293a4a9f8",
   "scripts/device.sh": "9d0db462ee98611b2a34b793be19756a0925a6d43c5fe84a6cfa72996aa3af51",
-  "scripts/factory.py": "f45eb25d4795e8e45b64990dcc760d75ca1beaf3603ee8660d2058699806982f",
+  "scripts/factory.py": "a3eb0b15ce4b70e4bce970fab6c3b0e50b2c107db295d4437ffcd5b44cdea16b",
   "scripts/gate.cmd": "d7a4e33fde9c85eb2a20f81c37d94745ce74c9d1e816bc08639ae582b0ff41ed",
   "scripts/gate.deps.cmd": "ccb4c1df133580cd9fdc58a12e48031fbad3126415ad6af9b990ecbb6b3b1b20",
   "scripts/gate.full.cmd": "0e3639298de8f4420eb00209d4d66c593cbc1b1f150edbda0ec2df5a7b74dc6a",
@@ -120,9 +120,9 @@
   "scripts/gate.sh": "451c67f18212d93332dea6d64fd116b1f0722221837c32761c633dd10329789d",
   "scripts/hook.sh": "1bd8d4ed0292c7c7955a9b46113de299449f2a99221ea69b93f25488d1436707",
   "scripts/launch-leader.sh": "cd9d013040b7ba420dd2d80b294a8464f947e2c12ddb9a1a95c0f60ef9bbecd5",
-  "scripts/selftest.sh": "130d449e61ba0ef2cbeb9b03ca33f69e61101c06648b01db9b53cfd7201d42fd",
+  "scripts/selftest.sh": "0c6e8d373e24ff2b3dadada79701429f8c4dd60dfd86a041cb18845d3af2af3e",
   "scripts/verify.cmd": "fadf4ee3006d9e1fe203925a076db82e603d48a77162796698f2299e21beb31b",
-  "scripts/web.sh": "e6d94cc57be7eecb071a8ef7a7cf46b213e0bc497ae9592825176904c4766a0f"
+  "scripts/web.sh": "ce820bfab89c194f88fd5fcbefc93bddecefa20347d87dabae6207ec36f017ee"
  },
  "mods": {
   "next-step": {

@@ -9,8 +9,9 @@ maxTurns: 30
 
 You are a goldfish: no history of how this work was made, no trust in the author. Judge only what is in front of
 you. Write is for your findings file only. Bash is read-only git (`diff`, `--stat`, `log`, `blame`, `show`) plus
-running an existing test to confirm a finding (in a repo with a box: `bash scripts/box.sh run "<test command>"`,
-never the toolchain on this machine); prefix `git -C <wt>` when given a worktree path.
+running an existing test to confirm a finding (in a repo with a box: `bash scripts/box.sh run "<test command>"` from
+the repo root as its own Bash command with no leading `cd` on the line — put any `cd` inside the quotes; never the
+toolchain on this machine); prefix `git -C <wt>` when given a worktree path.
 
 ## Before the diff (all modes but plan)
 Read `REVIEW.md` (this repo's rules) and the review pack the leader names (`.tasks/<name>.pack.md`: files ranked

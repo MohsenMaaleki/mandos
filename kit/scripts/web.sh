@@ -8,7 +8,9 @@
 #                                                               WEB=PASS|FAIL|ERROR name=<name> shots=<n> errors=<n> overflow=<n> broken_imgs=<n> dir=.tasks/web/<name>
 # <url> must be http://127.0.0.1[:port]/..., http://localhost[:port]/... or http://[::1][:port]/... (nothing else, no redirects away).
 # The browser is a fresh, extension-free headless context; every request that is not loopback is aborted, and a dead proxy
-# catches redirects and anything the route misses. Runner: Python `playwright` (host Python, never repo venv),
+# catches redirects and anything the route misses. Browser binary: Playwright's bundled Chromium first, then installed Chrome
+# or Edge automatically (override with WEB_BROWSER_CHANNEL or .factory.json "web_browser_channel": chrome|msedge|chromium|bundled).
+# Runner: Python `playwright` (host Python, never repo venv),
 # else Node `playwright` (global `npm i -g playwright` with a box, or repo node_modules without one). Exit: 0 pass, 1 fail, 2 usage, 3 error/missing.
 set -uo pipefail
 export MSYS_NO_PATHCONV=1
@@ -16,7 +18,15 @@ ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"; cd "$ROOT" || exit 3
 OUT=".tasks/web"
 die() { echo "WEB=ERROR $1" >&2; exit 3; }
 usage() { sed -n '2,8p' "$0" >&2; exit 2; }
-HINT="pip install playwright && python -m playwright install chromium  (or: npm i -D playwright && npx playwright install chromium; with a box: npm i -g playwright)"
+HINT="pip install playwright && python -m playwright install chromium  (or install Chrome/Edge; Node: npm i -D playwright && npx playwright install chromium; with a box: npm i -g playwright)"
+browser_channel() {
+  local ch="${WEB_BROWSER_CHANNEL:-}"
+  if [ -z "$ch" ] && [ -f .factory.json ]; then
+    ch="$(tr '\r\n' '  ' 2>/dev/null < .factory.json | sed -nE 's/.*"web_browser_channel"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p')"
+  fi
+  case "$ch" in ''|bundled|chrome|msedge|chromium) printf '%s' "$ch" ;;
+    *) die "bad web_browser_channel '$ch' (use chrome, msedge, chromium, or bundled)" ;; esac
+}
 
 # strict loopback: scheme http, host 127.0.0.1 | localhost | [::1], optional port 1-65535, no userinfo, quotes, spaces or backslashes
 loopback_url() {
@@ -69,12 +79,27 @@ METRICS='() => { const d = document.documentElement, s = document.body;
 PYDRV='import re, sys
 from playwright.sync_api import sync_playwright
 url, tmpl, vps, wait, full, metrics = sys.argv[1:7]
+ch = sys.argv[7] if len(sys.argv) > 7 else ""
 LOOP = re.compile(r"^(https?|wss?)://(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?([/?#]|$)", re.I)
 local = lambda u: bool(LOOP.match(u)) or u.startswith(("data:", "blob:", "about:"))
 ARGS = ["--disable-extensions", "--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=localhost;127.0.0.1;[::1]",
         "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1, EXCLUDE ::1", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]
+def open_browser(p):
+    order = [None, "chrome", "msedge"] if not ch else ([None] if ch == "bundled" else [ch])
+    last = None
+    for c in order:
+        try:
+            kw = {"headless": True, "args": ARGS}
+            if c: kw["channel"] = c
+            return p.chromium.launch(**kw)
+        except Exception as e:
+            last = e
+    raise last
 with sync_playwright() as p:
-    b = p.chromium.launch(headless=True, args=ARGS)
+    try:
+        b = open_browser(p)
+    except Exception as e:
+        print("ERR could not launch browser: " + str(e).splitlines()[0][:160]); sys.exit(3)
     for vp in vps.split(","):
         w, h = (int(x) for x in vp.split("x"))
         ctx = b.new_context(viewport={"width": w, "height": h}, service_workers="block", accept_downloads=False)
@@ -102,14 +127,20 @@ with sync_playwright() as p:
               % (f, c["console"], c["pageerr"], c["failed"], len(blocked), ov, broken, unl), flush=True)
         ctx.close()
     b.close()'
-JSDRV='const [mod, url, tmpl, vps, wait, full, metrics] = process.argv.slice(-7);
+JSDRV='const [mod, url, tmpl, vps, wait, full, metrics, ch] = process.argv.slice(-8);
 const { chromium } = require(mod);
 const LOOP = /^(https?|wss?):\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?([/?#]|$)/i;
 const local = u => LOOP.test(u) || /^(data|blob|about):/.test(u);
 const ARGS = ["--disable-extensions", "--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=localhost;127.0.0.1;[::1]",
   "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1, EXCLUDE ::1", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"];
 (async () => {
-  const b = await chromium.launch({ headless: true, args: ARGS });
+  const order = !ch ? [null, "chrome", "msedge"] : (ch === "bundled" ? [null] : [ch]);
+  let b, last;
+  for (const c of order) {
+    try { b = await chromium.launch(c ? { headless: true, args: ARGS, channel: c } : { headless: true, args: ARGS }); break; }
+    catch (e) { last = e; }
+  }
+  if (!b) throw last;
   for (const vp of vps.split(",")) {
     const [w, h] = vp.split("x").map(Number);
     const ctx = await b.newContext({ viewport: { width: w, height: h }, serviceWorkers: "block", acceptDownloads: false });
@@ -133,10 +164,11 @@ const ARGS = ["--disable-extensions", "--proxy-server=http://127.0.0.1:9", "--pr
   await b.close();
 })().catch(e => { console.log("ERR " + String(e.message).split("\n")[0].slice(0, 160)); process.exit(3); });'
 drive() {  # drive <url> <template> <viewports> <wait> <full>
+  local ch; ch="$(browser_channel)" || return 3
   case "$(runner)" in
     custom) ${WEB_PLAYWRIGHT_CMD} run "$@" ;;   # selftest stand-in: same arguments and output lines
-    python) "$PY" -I -c "$PYDRV" "$@" "$METRICS" ;;
-    node)   node -e "$JSDRV" -- "$PWMOD" "$@" "$METRICS" ;;
+    python) "$PY" -I -c "$PYDRV" "$@" "$METRICS" "$ch" ;;
+    node)   node -e "$JSDRV" -- "$PWMOD" "$@" "$METRICS" "$ch" ;;
     *)      echo "ERR Playwright is not installed: $HINT"; return 3 ;;
   esac
 }
@@ -145,16 +177,35 @@ num() { local v; v="$(printf '%s\n' "$1" | grep -oE "(^| )$2=[0-9]+" | head -1 |
 VERB="${1:-}"; shift || true
 case "$VERB" in
   check)
-    [ -n "${WEB_PLAYWRIGHT_CMD:-}" ] || find_runner; r="$(runner)"
+    [ -n "${WEB_PLAYWRIGHT_CMD:-}" ] || find_runner; r="$(runner)"; ch=""; want="$(browser_channel)" || exit 3
     case "$r" in
       custom) ${WEB_PLAYWRIGHT_CMD} check >/dev/null 2>&1 || { echo "WEB=MISSING the stand-in runner failed"; exit 3; } ;;
-      python) "$PY" -I -c 'from playwright.sync_api import sync_playwright
-with sync_playwright() as p: p.chromium.launch(headless=True).close()' >/dev/null 2>&1 || { echo "WEB=MISSING chromium not installed: $PY -m playwright install chromium"; exit 3; } ;;
-      node) node -e 'require(process.argv[1]).chromium.launch({headless:true}).then(b=>b.close()).catch(()=>process.exit(1))' "$PWMOD" >/dev/null 2>&1 \
-              || { echo "WEB=MISSING chromium not installed: npx playwright install chromium"; exit 3; } ;;
+      python) ch="$("$PY" -I -c 'import sys
+from playwright.sync_api import sync_playwright
+want = sys.argv[1]
+order = [None, "chrome", "msedge"] if not want else ([None] if want == "bundled" else [want])
+with sync_playwright() as p:
+    for c in order:
+        try:
+            kw = {"headless": True}
+            if c: kw["channel"] = c
+            p.chromium.launch(**kw).close(); print(c or "bundled"); sys.exit(0)
+        except Exception:
+            pass
+sys.exit(1)' "$want" 2>/dev/null)" || { echo "WEB=MISSING no chromium/chrome/msedge browser runnable: $PY -m playwright install chromium"; exit 3; } ;;
+      node) ch="$(node -e '(async () => {
+  const { chromium } = require(process.argv[1]); const want = process.argv[2] || "";
+  const order = !want ? [null, "chrome", "msedge"] : (want === "bundled" ? [null] : [want]);
+  for (const c of order) {
+    try { const b = await chromium.launch(c ? { headless: true, channel: c } : { headless: true }); await b.close(); console.log(c || "bundled"); process.exit(0); }
+    catch (_) {}
+  }
+  process.exit(1);
+})()' "$PWMOD" "$want" 2>/dev/null)" \
+              || { echo "WEB=MISSING no chromium/chrome/msedge browser runnable: npx playwright install chromium"; exit 3; } ;;
       *) echo "WEB=MISSING $HINT"; exit 3 ;;
     esac
-    echo "WEB=OK runner=$r"; exit 0 ;;
+    echo "WEB=OK runner=$r${ch:+ channel=$ch}"; exit 0 ;;
   shot|audit) ;;
   ''|help|-h|--help) usage ;;
   *) echo "WEB=ERROR unknown verb '$VERB' (check | shot | audit)" >&2; exit 2 ;;

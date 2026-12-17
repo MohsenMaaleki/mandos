@@ -2742,6 +2742,83 @@ rm -rf .factory.local.json .claude "$TA/my models"; git checkout -q -- .factory.
 so2() { ( ROOT="$TA/a"; . "$TA/s.sh"; sync_out_safe "$1" ); }
 for p in dist Dist/App.js docs-site/x build/docs/a.html src/claude.mdx; do so2 "$p" && ok || bad "box_sync_out should allow $p"; done
 for p in '.GitHub/workflows/x.yml' Scripts/Gate.sh claude.md SUB/AGENTS.MD sub/Claude.local.md .Cursorrules scripts scripts/ docs docs/ docs/specs/a.md Docs/Specs docs/decisions.md 'c:/x' 'C:/Windows' 'x/.git/y' 'x/.GIT' 'scripts\gate.sh' 'dist\..\..\x' '.Factory.json' 'sub/.GitAttributes'; do so2 "$p" && bad "box_sync_out should refuse '$p'" || ok; done
+# 0.1.2 regressions: feature-scoped reviews.log, real STATE.md formats, guard home_roots patterns, tidy --days/apk/size, doctor gate speed, web.sh channel
+cd "$TA/a" && cp "$PLUG/scripts/hook.sh" scripts/ && mkdir -p docs/specs .tasks src && echo 'export const x = 1;' > src/a.ts && git add src/a.ts && git commit -qnm "chore: seed"
+cat > docs/specs/feat-a.md <<'MD'
+# feat-a
+Status: approved
+BASE: HEAD
+## Goal
+Feature A.
+## Acceptance
+- A1: works -> `works`
+## Task graph
+| ID | title | deps | tier | sec | owns | reality items |
+|---|---|---|---|---|---|---|
+| T01 | a1 | - | T1 | S0 | src/a.ts | - |
+| T02 | a2 | - | T1 | S0 | src/a.ts | - |
+MD
+cp docs/specs/feat-a.md docs/specs/feat-b.md
+printf 'Feature: feat-a   Spec: docs/specs/feat-a.md   Branch: feat/feat-a\nPhase: build\n' > .tasks/STATE.md
+"$PYC" -I -B -c "import sys; sys.path.insert(0, 'scripts'); import factory; from pathlib import Path; assert factory.state_feature(Path('.')) == ('feat-a', 'docs/specs/feat-a.md', 'feat/feat-a'); assert factory.active_spec(Path('.')).name == 'feat-a.md'" && ok || bad "state_feature should parse inline Spec and Branch"
+# feat-a records 2 CHANGES on T01 and 1 APPROVE on T02
+printf '# T01\nVERDICT: CHANGES\n## Findings (Important, blocking)\n1. bug\n' > .tasks/T01.review.md
+printf '# T02\nVERDICT: APPROVE\n## Findings (Important, blocking)\n' > .tasks/T02.review.md
+hb2() { printf '{"hook_event_name":"PreToolUse","cwd":"%s","agent_id":"r1","agent_type":"reviewer","tool_name":"SubagentHandback","tool_input":{"message":"%s"}}' "$TAW/a" "$1" | bash scripts/hook.sh guard; }
+hb2 "VERDICT=CHANGES findings=1 file=.tasks/T01.review.md" >/dev/null
+echo 'export const x = 2;' > src/a.ts
+hb2 "VERDICT=CHANGES findings=1 file=.tasks/T01.review.md" >/dev/null
+hb2 "VERDICT=APPROVE findings=0 file=.tasks/T02.review.md" >/dev/null
+grep -q 'feat=feat-a' .tasks/reviews.log && ok || bad "review_note should tag rows with feat=<slug>"
+o="$(fa review-status T01 | tail -1)"; case "$o" in *"rounds=2/2 CAP_REACHED"*) ok ;; *) bad "feat-a T01 should hit cap: $o";; esac
+# switch to feat-b: T01 and T02 must NOT inherit feat-a's cap or stale tree
+printf 'Feature: feat-b   Spec: docs/specs/feat-b.md   Branch: feat/feat-b\nPhase: build\n' > .tasks/STATE.md
+o="$(fa review-status T01 | tail -1)"; case "$o" in "REVIEW=NONE name=T01 rounds=0/2"*) ok ;; *) bad "feat-b T01 inherited feat-a cap: $o";; esac
+o="$(fa review-status T02 | tail -1)"; case "$o" in "REVIEW=NONE name=T02 rounds=0/2"*) ok ;; *) bad "feat-b T02 inherited feat-a tree: $o";; esac
+o="$(fa review-pack T01 | tail -1)"; case "$o" in PACK=OK*) ok ;; *) bad "feat-b review-pack T01 should succeed: $o";; esac
+# one CHANGES on feat-b T01 -> rounds=1/2 (NOT 2/2!), first re-check allowed
+hb2 "VERDICT=CHANGES findings=1 file=.tasks/T01.review.md" >/dev/null
+o="$(fa review-status T01 | tail -1)"; case "$o" in *"rounds=1/2"*) case "$o" in *CAP_REACHED*) bad "feat-b T01 should not be at cap after 1 CHANGES: $o";; *) ok ;; esac ;; *) bad "feat-b T01 rounds after 1 CHANGES: $o";; esac
+# feature approval on feat-b covers T01 even with inline `Feature: feat-b   Spec: docs/specs/feat-b.md`
+echo 'export const x = 3;' > src/a.ts
+printf '# feat-b\nVERDICT: APPROVE\n## Findings (Important, blocking)\n' > .tasks/feat-b.review.md
+hb2 "VERDICT=APPROVE findings=0 file=.tasks/feat-b.review.md" >/dev/null
+o="$(fa review-status T01)"; case "$o" in *"covered by .tasks/feat-b.review.md"*"REVIEW=VALID name=T01"*) ok ;; *) bad "feat-b feature approval should cover T01 with inline STATE.md: $o";; esac
+# editing code after feat-b review voids it and blocks `gh pr create` even with inline STATE.md
+echo 'export const x = 4;' > src/a.ts
+denied "$(printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":"gh pr create --head feat/feat-b --title x --body y"}}' "$TAW/a" | bash scripts/hook.sh guard)" "gh pr create blocked when feature review is VOID under inline STATE.md"
+# legacy untagged 4-col row for an archived task must not block a new feature
+mkdir -p .tasks/archive; echo '# old' > .tasks/archive/T09.review.md; rm -f .tasks/T09.review.md
+echo "2026-01-01T00:00:00 .tasks/T09.review.md APPROVE 0123456789abcdef0123456789abcdef01234567" >> .tasks/reviews.log
+o="$(fa review-status T09 | tail -1)"; case "$o" in "REVIEW=NONE name=T09"*) ok ;; *) bad "archived legacy 4-col row should not leak into new feature: $o";; esac
+# guard home_roots: grep/rg patterns containing `/` or `~` are allowed; path operands `/` or `~` remain denied (including `grep -e / /`)
+for c in 'grep -E "(^|/)routes" src/a.ts' 'grep -rn '\''href="/"'\'' src/a.ts' 'grep -C 3 '\''href="/"'\'' src/a.ts' 'rg -g "*.ts" "(^|/)api" src/' 'grep "//" src/a.ts' 'grep "~" src/a.ts' 'sort -t / src/a.ts'; do
+  allowed "$(printf '{"hook_event_name":"PreToolUse","cwd":"%s","agent_id":"b1","tool_name":"Bash","tool_input":{"command":%s}}' "$TAW/a" "$("$PYC" -I -B -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$c")" | bash scripts/hook.sh guard)" "guard pattern allow: $c"
+done
+for c in 'grep -e "/" /' 'grep "/" /' 'grep -C 3 secret ~' 'rg -g "*.ts" secret /' 'ls /' 'find ~ -name key' 'sort -o /etc/passwd src/a.ts'; do
+  denied "$(printf '{"hook_event_name":"PreToolUse","cwd":"%s","agent_id":"b1","tool_name":"Bash","tool_input":{"command":%s}}' "$TAW/a" "$("$PYC" -I -B -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$c")" | bash scripts/hook.sh guard)" "guard home_roots deny: $c"
+done
+# tidy: --days N, .tasks/apk pruning, empty subdir cleanup, disk-budget ASK, and bad --days rejection
+rm -f .tasks/STATE.md .tasks/reviews.log .tasks/T01.* .tasks/T02.* .tasks/feat-b.*
+mkdir -p .tasks/apk .tasks/web/old-run; : > .tasks/apk/old.apk; : > .tasks/web/old-run/shot.png
+touch -d '10 days ago' .tasks/apk/old.apk .tasks/web/old-run/shot.png
+o="$(fa tidy --days 7)"; case "$o" in *"apk/old.apk"*"web/old-run/shot.png"*) ok ;; *) bad "tidy --days 7 should list old apk and web shot: $o";; esac
+fa tidy --apply --days 7 >/dev/null
+[ ! -e .tasks/apk/old.apk ] && [ ! -e .tasks/web/old-run/shot.png ] && [ ! -d .tasks/web/old-run ] && ok || bad "tidy --apply --days 7 should remove old apk, shot, and empty subdir"
+fa tidy --days 0 >/dev/null; [ $? = 2 ] && ok || bad "tidy --days 0 should exit 2"
+fa tidy --days nope >/dev/null; [ $? = 2 ] && ok || bad "tidy --days nope should exit 2"
+echo '{"no_box": "x", "tidy_tasks_warn_mb": 1}' > .factory.json
+"$PYC" -I -B -c "from pathlib import Path; Path('.tasks/web/big.png').write_bytes(b'0' * 1200000)"
+o="$(fa tidy)"; case "$o" in *"ASK   .tasks/ is "*">1 MB"*) ok ;; *) bad "tidy should warn when .tasks/ exceeds tidy_tasks_warn_mb: $o";; esac
+rm -f .tasks/web/big.png
+# doctor: slow task gate warning from telemetry (with pytest -n auto hint)
+echo 'pytest -v -x' > scripts/gate.cmd
+printf '{"ts":"2026-12-16T01:00:00Z","ev":"gate","task":"T01","mode":"task","verdict":"PASS","class":"ok","secs":200,"attempt":0}\n{"ts":"2026-12-16T02:00:00Z","ev":"gate","task":"T02","mode":"task","verdict":"PASS","class":"ok","secs":220,"attempt":0}\n{"ts":"2026-12-16T03:00:00Z","ev":"gate","task":"T03","mode":"task","verdict":"PASS","class":"ok","secs":240,"attempt":0}\n' > .tasks/telemetry.jsonl
+o="$(fa doctor)"; case "$o" in *"WARN gate speed:"*"-n auto"*) ok ;; *) bad "doctor should warn on slow pytest task gates: $(echo "$o" | grep -i speed)";; esac
+rm -f .tasks/telemetry.jsonl; git checkout -q -- .factory.json scripts/gate.cmd src/a.ts
+# web.sh: channel validation and Chrome/Edge fallback
+o="$(WEB_BROWSER_CHANNEL=bogus bash "$PLUG/scripts/web.sh" check 2>&1)"; rc=$?; case "$rc|$o" in "3|"*bad\ web_browser_channel*) ok ;; *) bad "web.sh bad WEB_BROWSER_CHANNEL: $rc $o";; esac
+grep -q '"chrome", "msedge"' "$PLUG/scripts/web.sh" && grep -q 'web_browser_channel' "$PLUG/scripts/web.sh" && ok || bad "web.sh should include chrome/msedge fallback"
 cd "$T"; rm -rf "$TA"
 
 echo "selftest: $pass passed, $failn failed"

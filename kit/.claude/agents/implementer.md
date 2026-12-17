@@ -58,7 +58,8 @@ You build one task. The leader gives you a path like `.tasks/<ID>.md`.
 - Worktree (task has a `Setup:` line): run Setup first, relative paths only (with a box, the gate installs; skip Setup).
 - Box (`.factory.json` has `"box"`): project code never runs on this machine. The gate runs tests inside the box
   (`--red <ID>` targets only this task's invariant tests); for a quick single test or build use
-  `bash scripts/box.sh run "<cmd>"` (offline; paths listed in `"box_sync_out"` sync back into the working tree
+  `bash scripts/box.sh run "<cmd>"` from the repository root as its own Bash command with no leading `cd` on the line
+  (put any `cd` inside the quotes; offline; paths listed in `"box_sync_out"` sync back into the working tree
   automatically without manual `.tasks/box-out/` copies). No `docker`, `curl`, `node`, `pnpm`, `python`... directly:
   the hook refuses them. Dependencies are the leader's: a new package or a lockfile change goes in the notes, `GATE=NOT RUN`.
 - Data outside the repo (`"read_only_dirs"` in .factory.json): read it from `$FACTORY_DIR_<NAME>` (never a path
