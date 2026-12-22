@@ -2979,7 +2979,8 @@ wfr() { ( cd "$TA/wb" && printf '%s\n' "$1" > .factory.json && PATH="$TA/wb/bin:
 if "$PYC" -I -c "import yaml" 2>/dev/null && [ -f "$PLUG/.github/workflows/factory-gate.yml" ]; then
   "$PYC" -I -B -c 'import sys, yaml; w = yaml.safe_load(open(sys.argv[1], encoding="utf-8")); print(next(s["run"] for j in w["jobs"].values() for s in j.get("steps", []) if str(s.get("name", "")).startswith("Feature-end build")))' "$PLUG/.github/workflows/factory-gate.yml" | tr -d '\r' > "$TA/full-step.sh"
   mkdir -p "$TA/ci-bin" "$TA/ci-rt/gate"
-  printf '#!/bin/sh\nexec "%s" "$@"\n' "$PYC" > "$TA/ci-bin/python3"; chmod +x "$TA/ci-bin/python3"
+  PYC_ABS="$(command -v "$PYC")"
+  printf '#!/bin/sh\nexec "%s" "$@"\n' "$PYC_ABS" > "$TA/ci-bin/python3"; chmod +x "$TA/ci-bin/python3"
   printf 'SEMGREP_SEND_METRICS=off semgrep scan --error . && echo "a && b" && python3 -c "assert 1 and 1; print('\''QUOTED_AND_OK'\'')"\n' > "$TA/ci-rt/gate/gate.full.cmd"
   o="$(cd "$TA/bm" && PATH="$TA/ci-bin:$PATH" RUNNER_TEMP="$TA/ci-rt" GATE_BASE=HEAD bash -eo pipefail "$TA/full-step.sh" 2>&1)"; rc=$?
   case "$rc|$o" in "0|"*"a && b"*"QUOTED_AND_OK"*) ! grep -q 'semgrep scan' <<< "$o" && ok || bad "CI full step kept semgrep: $o";; *) bad "CI full step with quoted && failed: $rc $o";; esac
