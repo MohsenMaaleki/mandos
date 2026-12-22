@@ -270,17 +270,21 @@ A model passes when the command exits 0 and its coverage lists no action as `0:0
 `bash scripts/gate.sh --red <ID>` is the fail-first run of a task's invariant tests: the builder takes the
 protection out (or has not written it yet) and the tests named for that task must fail. Each one seen failing
 gets a signed line in `.tasks/<ID>.red`, which the task's normal gate asks for. It prints
-`GATE=RED mode=red task=<ID> proved=I1,I2`, writes no stamp and uses no attempt.
+`GATE=RED mode=red task=<ID> proved=I1,I2`, writes no stamp and uses no attempt. If `gate.cmd` wraps the test runner
+behind a script, set `"red_cmd"` in `.factory.json` (e.g. `"red_cmd": "npx tsx --test {files}"`) or `"red_setup"` for
+code generation steps.
 
 ### The box (`.factory.json`; `scripts/box.sh`; `scripts/box/<name>.Dockerfile`)
 ```
 "box": "node",                       node (22, pnpm/yarn via corepack) or python (3.12 + venv); copy a Dockerfile for another stack
+"box_mode": "ship",                  "ship" (fast host task/--red gates; Docker for deps/probes/--full), "strict" (default when "box" is set), or "off" (host-only, no Docker)
 "box_install": "pnpm install --frozen-lockfile",   default by lockfile (pnpm / npm ci / yarn / pip -r requirements.txt); network on, once per lockfile change
 "box_memory": "8g", "box_cpus": "6", "box_timeout_min": 20,   (default 6g; cap jest with --maxWorkers=4: inside a container it still sees every host CPU and starts one worker per CPU)
 "box_copy_in": [".env.test"],        gitignored files the tests need (test keys only: the box runs untrusted code)
 "box_copy_out": [".tasks/expo-export"],  paths copied back to .tasks/box-out/ after a run
 "box_sync_out": ["static/dist"],     non-protected generated paths synced directly back into the working tree after `box.sh run` (symlinks stripped)
 "box_deps_ignore": ["requirements-gpu.txt"]  host-only dependency files ignored by box install and per-task gate DEPS_CHANGED
+"ship_mode": "local"                 optional: skip git push / gh pr create (or auto-fallback on read-only remotes) and write .tasks/<feature>.pr.md
 ```
 `bash scripts/box.sh build | install | net "<cmd>" | audit "<cmd>" | run "<cmd>" | probe <script> | check | shell | status | rm | gc`. `run` is offline,
 read-only, non-root, no capabilities. Dependencies (node_modules, .venv) live in a volume per checkout; `factory.py
@@ -296,7 +300,8 @@ Each machine maps the names to its own paths: the leader asks the human for a pa
 scripts/factory.py dirs set models "D:\models"` (an ask rule: one yes/no prompt). That writes `.factory.local.json`
 and an Edit deny rule (`Edit(//d/models/**)`) into `.claude/settings.local.json`, and keeps both files out of git
 through `.git/info/exclude`: they hold this machine's paths. `dirs` lists the state, `dirs unset <name>` removes a
-path, `dirs sync` rewrites the deny rules (a new worktree; launch-leader.sh runs it).
+path, `dirs sync` rewrites the deny rules (a new worktree; launch-leader.sh runs it), and `dirs copy-in <name> <src> [<dest>] [--overwrite]`
+(human-gated `ask` rule) copies a plain file from the repo or temp dir into a mapped folder safely.
 - Reading: a session reads a folder only when it is a working directory. `scripts/launch-leader.sh` starts the leader
   with `--add-dir` for each folder; by hand, `python scripts/factory.py dirs --launch`, and the same for an
   unattended run (`python scripts/factory.py dirs --launch --settings .claude/unattended.json`). It works the same

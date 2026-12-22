@@ -58,7 +58,7 @@
                                                      does each `## Invariants` test draw generated inputs (or count its cases)? the ledger docs/invariants.md
   python factory.py cost-trend                       one row per shipped feature from its .cost.md: minutes and output per task over time
   python factory.py models [--preset <name>] [--harness <name>]   the model each role runs on ("models_preset" + "models" in .factory.json)
-  python factory.py dirs [--env | --args | --args0 | --launch [<claude args>...] | set <name> "<path>" | unset <name> | sync]
+  python factory.py dirs [--env | --args | --args0 | --launch [<claude args>...] | set <name> "<path>" | unset <name> | sync | copy-in <name> <src> [<dest>] [--overwrite]]
                                                      outside folders the project reads ("read_only_dirs"): this machine's paths, their write block,
                                                      and `--launch`: start `claude` with an --add-dir for each (works in bash, Git Bash, zsh, PowerShell)
   python factory.py probe-approve .tasks/probe/<name>.mjs|.js|.py   the human's yes for one remote probe script against "probe_url"
@@ -426,9 +426,9 @@ KIT_AGENT_OK = {"scripts/gate.sh": re.compile(r"^(?!--)[A-Za-z0-9._-]+$"), "scri
 KIT_READ_HEADS = {"cat", "grep", "egrep", "fgrep", "rg", "head", "tail", "less", "more", "wc", "ls", "dir", "diff", "stat", "file", "sha256sum",
                   "md5sum", "git", "bash", "sh", "python", "python3", "py", "get-content", "select-string", "type", "test", "["}
 AGENT_FILE_RE = re.compile(r"^\.tasks/[\w.\-]+\.(notes|review|sec|ui|device|web|verify|recheck)\.md$|^\.tasks/plan\.review\.md$"
-                           r"|^\.tasks/probe/[\w.\-]+\.(mjs|js|py)$")
+                           r"|^\.tasks/(?:probe|web)/[\w.\-]+\.(mjs|js|py)$")
 AGENT_FILES_TEXT = (".tasks/<name>.notes.md, .review.md, .sec.md, .ui.md, .device.md, .web.md, .verify.md, .recheck.md, "
-                    ".tasks/plan.review.md and probe scripts .tasks/probe/<name>.mjs|.js|.py")
+                    ".tasks/plan.review.md, .tasks/web/<name>.mjs|.js|.py and probe scripts .tasks/probe/<name>.mjs|.js|.py")
 # What an agent may run as `git <sub>`: reading, plus staging and putting files back. Everything else is the leader's.
 AGENT_GIT_READ = {"status", "diff", "log", "show", "blame", "ls-files", "ls-tree", "rev-parse", "rev-list", "merge-base",
                   "grep", "describe", "shortlog", "cat-file", "name-rev", "help", "version", "whatchanged", "add", "restore",
@@ -683,6 +683,12 @@ PROBE_LINE = re.compile(r"^PROBE READY (\.tasks/probe/([\w.\-]+)\.(?:mjs|js|py))
 ADVICE_LINE = re.compile(r"^ADVICE=\S.* confidence=(high|medium|low) sensitive=(yes|no) why=\S.*$")
 FILE_VERDICT = re.compile(r"^VERDICT:\s*(APPROVE|CHANGES|BUILD WITH CUTS|BUILD|REFUSE)\b", re.M)
 MAPPED = {"APPROVE": "APPROVE", "BUILD": "APPROVE", "CHANGES": "CHANGES", "BUILD WITH CUTS": "CHANGES", "REFUSE": "CHANGES"}
+
+
+def last_file_verdict(text):
+    """Return the last `^VERDICT: ...` match in a review file so multi-round files reflect the latest round."""
+    ms = list(FILE_VERDICT.finditer(text or ""))
+    return ms[-1] if ms else None
 
 
 def norm(p):
@@ -1106,7 +1112,7 @@ def check_report(root, kind, text, require_line, agent_type=None):
         verdict, n, path = vm.groups()
         if not (root / path).is_file():
             return f"{path} does not exist. Write the findings file, then the VERDICT line."
-        fm = FILE_VERDICT.search(read(root / path))
+        fm = last_file_verdict(read(root / path))
         if MAPPED.get(fm.group(1) if fm else None) != verdict:
             return f"{path} and your VERDICT line disagree. Make them agree."
         if verdict == "CHANGES" and n == "0":
@@ -1132,9 +1138,277 @@ OPT_WRAPPERS = {"env", "exec", "sudo", "time", "nice", "nohup", "command", "buil
 SEG_SPLIT = re.compile(r"\|\||&&|\|&|(?<![<>])&(?![>&])|[;|\n]|\$\(|`|[<>]\(|(?:^|\s)[({](?=\s|\w)")
 
 
+def _shell_segments_tokens(cmd):
+    """Split `cmd` into segments of raw tokens (preserving quotes and backslashes on each token), honoring single/double
+    quotes, escapes, `#` comments and heredoc bodies, while still splitting unescaped `$(` and backticks inside double
+    quotes. Fails closed to `SEG_SPLIT.split(cmd)` on unclosed quotes."""
+    segs, cur_seg, cur_tok = [], [], []
+    i, n, q, word_start = 0, len(cmd), "", True
+    pending = None  # (delim, quoted, strip_tabs)
+
+    def flush_tok():
+        if cur_tok:
+            cur_seg.append("".join(cur_tok))
+            cur_tok.clear()
+
+    def flush_seg():
+        flush_tok()
+        if cur_seg:
+            segs.append(list(cur_seg))
+            cur_seg.clear()
+
+    while i < n:
+        c = cmd[i]
+        if q == "'":
+            cur_tok.append(c)
+            if c == "'":
+                q = ""
+            i += 1
+            word_start = False
+            continue
+        if q == '"':
+            if c == "\\" and i + 1 < n:
+                cur_tok.append(cmd[i:i + 2])
+                i += 2
+                continue
+            if c == "$" and cmd[i + 1:i + 2] == "(":
+                flush_seg()
+                j = _subst_end(cmd, i + 2)
+                inner = cmd[i + 2:j - 1] if cmd[j - 1:j] == ")" else cmd[i + 2:]
+                segs.extend(_shell_segments_tokens(inner))
+                i = j
+                continue
+            if c == "`":
+                flush_seg()
+                j = i + 1
+                while j < n and cmd[j] != "`":
+                    j += 2 if cmd[j] == "\\" else 1
+                segs.extend(_shell_segments_tokens(cmd[i + 1:j]))
+                i = j + 1
+                continue
+            cur_tok.append(c)
+            if c == '"':
+                q = ""
+            i += 1
+            word_start = False
+            continue
+        if c == "\\" and i + 1 < n:
+            cur_tok.append(cmd[i:i + 2])
+            i += 2
+            word_start = False
+            continue
+        if c in "'\"":
+            q = c
+            cur_tok.append(c)
+            i += 1
+            word_start = False
+            continue
+        if c == "#" and word_start:
+            j = cmd.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if cmd.startswith("<<", i) and not cmd.startswith("<<<", i) and (i == 0 or cmd[i - 1] != "<"):
+            m = re.match(r"<<(-?)[ \t]*(?:(['\"])(\w+)\2|(\w+))", cmd[i:])
+            if m:
+                strip_t = bool(m.group(1))
+                quoted_h = bool(m.group(2))
+                delim = m.group(3) or m.group(4)
+                pending = (delim, quoted_h, strip_t)
+                cur_tok.append(m.group(0))
+                i += m.end()
+                word_start = False
+                continue
+        if c == "\n" and pending is not None:
+            delim, quoted_h, strip_t = pending
+            pending = None
+            flush_seg()
+            lines = cmd[i + 1:].split("\n")
+            end = next((k for k, l in enumerate(lines)
+                        if (l.lstrip("\t").rstrip("\r") if strip_t else l.rstrip("\r")) == delim), None)
+            if end is not None:
+                body = "\n".join(lines[:end])
+                if not quoted_h and ("$(" in body or "`" in body):
+                    _, bodies = subst_mask(body)
+                    for b in bodies:
+                        segs.extend(_shell_segments_tokens(b))
+                i += 1 + sum(len(l) + 1 for l in lines[:end + 1])
+                word_start = True
+                continue
+            i += 1
+            word_start = True
+            continue
+        if c in " \t\r":
+            flush_tok()
+            i += 1
+            word_start = True
+            continue
+        if c == "\n" or c == ";":
+            flush_seg()
+            i += 1
+            word_start = True
+            continue
+        if cmd[i:i + 2] in ("||", "&&", "|&", "<(", ">("):
+            flush_seg()
+            i += 2
+            word_start = True
+            continue
+        if c == "$" and cmd[i + 1:i + 2] == "(":
+            flush_seg()
+            j = _subst_end(cmd, i + 2)
+            inner = cmd[i + 2:j - 1] if cmd[j - 1:j] == ")" else cmd[i + 2:]
+            segs.extend(_shell_segments_tokens(inner))
+            i = j
+            word_start = False
+            continue
+        if c == "`":
+            flush_seg()
+            j = i + 1
+            while j < n and cmd[j] != "`":
+                j += 2 if cmd[j] == "\\" else 1
+            segs.extend(_shell_segments_tokens(cmd[i + 1:j]))
+            i = j + 1
+            word_start = False
+            continue
+        if c == "|":
+            flush_seg()
+            i += 1
+            word_start = True
+            continue
+        if c == "&":
+            prev = cmd[i - 1] if i > 0 else ""
+            nxt = cmd[i + 1] if i + 1 < n else ""
+            if prev not in "<>" and nxt not in ">&":
+                flush_seg()
+                i += 1
+                word_start = True
+                continue
+        if c in "({" and word_start and i + 1 < n and (cmd[i + 1].isspace() or cmd[i + 1].isalnum() or cmd[i + 1] in "_./'\""):
+            flush_seg()
+            i += 1
+            word_start = True
+            continue
+        cur_tok.append(c)
+        i += 1
+        word_start = False
+    if q:
+        return [s.strip().split() for s in SEG_SPLIT.split(cmd) if s.strip()]
+    flush_seg()
+    return segs
+
+
+def _unquoted_redirects(cmd):
+    """Extract raw target tokens of unquoted `>` / `>>` / `>|` / `&>` / `2>` redirections, ignoring quotes, comments,
+    heredoc bodies, and fd-duplications (`2>&1`, `>&-`). Falls back to regex on unclosed quotes (fail-closed)."""
+    targets, i, n, q, word_start, pending = [], 0, len(cmd), "", True, None
+    while i < n:
+        c = cmd[i]
+        if q == "'":
+            if c == "'":
+                q = ""
+            i += 1
+            word_start = False
+            continue
+        if q == '"':
+            if c == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if c == '"':
+                q = ""
+            i += 1
+            word_start = False
+            continue
+        if c == "\\" and i + 1 < n:
+            i += 2
+            word_start = False
+            continue
+        if c in "'\"":
+            q = c
+            i += 1
+            word_start = False
+            continue
+        if c == "#" and word_start:
+            j = cmd.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if cmd.startswith("<<", i) and not cmd.startswith("<<<", i) and (i == 0 or cmd[i - 1] != "<"):
+            m = re.match(r"<<(-?)[ \t]*(?:(['\"])(\w+)\2|(\w+))", cmd[i:])
+            if m:
+                pending = (m.group(3) or m.group(4), bool(m.group(1)))
+                i += m.end()
+                word_start = False
+                continue
+        if c == "\n" and pending is not None:
+            delim, strip_t = pending
+            pending = None
+            lines = cmd[i + 1:].split("\n")
+            end = next((k for k, l in enumerate(lines)
+                        if (l.lstrip("\t").rstrip("\r") if strip_t else l.rstrip("\r")) == delim), None)
+            if end is not None:
+                i += 1 + sum(len(l) + 1 for l in lines[:end + 1])
+                word_start = True
+                continue
+            i += 1
+            word_start = True
+            continue
+        if c == ">":
+            prev = cmd[i - 1] if i > 0 else ""
+            if prev not in "<=-":
+                j = i + 1
+                if j < n and cmd[j] in ">|":
+                    j += 1
+                is_amp = False
+                if j < n and cmd[j] == "&":
+                    is_amp = True
+                    j += 1
+                while j < n and cmd[j] in " \t":
+                    j += 1
+                # read one shell target word (honoring quotes and backslash-escapes)
+                tok, tq = [], ""
+                while j < n:
+                    ch = cmd[j]
+                    if tq == "'":
+                        tok.append(ch)
+                        if ch == "'":
+                            tq = ""
+                        j += 1
+                    elif tq == '"':
+                        if ch == "\\" and j + 1 < n:
+                            tok.append(cmd[j:j + 2])
+                            j += 2
+                        else:
+                            tok.append(ch)
+                            if ch == '"':
+                                tq = ""
+                            j += 1
+                    else:
+                        if ch == "\\" and j + 1 < n:
+                            tok.append(cmd[j:j + 2])
+                            j += 2
+                        elif ch in "'\"":
+                            tq = ch
+                            tok.append(ch)
+                            j += 1
+                        elif ch in " \t\r\n;|&()<>":
+                            break
+                        else:
+                            tok.append(ch)
+                            j += 1
+                raw_t = "".join(tok)
+                if raw_t and not (is_amp and re.fullmatch(r"\d+|-", raw_t)):
+                    targets.append(raw_t)
+                i = j
+                word_start = False
+                continue
+        i += 1
+        word_start = c in " \t\r\n|&;()<>"
+    if q:
+        return [m.group(1) for m in re.finditer(r"(?<![<>=\-])(?:\d|&)?>{1,2}\|?[ \t]*([^\s;|&()<>]+)", cmd)]
+    return targets
+
+
 def _seg_words(seg):
     """The words of one shell segment from its program on: env assignments, sudo/env/exec and shell keywords in front taken off."""
-    toks = seg.strip().split()
+    toks = list(seg) if isinstance(seg, list) else seg.strip().split()
     while toks and (re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", toks[0])
                     or toks[0].strip("'\"").lstrip("\\") in ("env", "exec", "sudo", "time", "nice", "nohup", "command", "builtin",
                                                                "then", "else", "elif", "do", "if", "while", "until", "!")):
@@ -1147,7 +1421,7 @@ def _seg_words(seg):
 def segments(cmd):
     """(head, args, raw head) for every shell segment: head = basename, lower case, no .exe, env assignments and sudo/env/exec stripped."""
     out = []
-    for seg in SEG_SPLIT.split(cmd):
+    for seg in _shell_segments_tokens(cmd):
         toks = _seg_words(seg)
         if not toks:
             continue
@@ -1286,7 +1560,7 @@ def obscured_heads(cmd):
     """The programs on a line whose name is written with a quote or a backslash in it (`s""ed`, `g\\it`): what a shell
     still runs under its plain name, as written."""
     out = []
-    for seg in SEG_SPLIT.split(cmd):
+    for seg in _shell_segments_tokens(cmd):
         toks = _seg_words(seg)
         w = toks[0].lstrip("({") if toks else ""
         if w and re.search(r"['\"\\]", w) and re.search(r"[A-Za-z]", w):
@@ -1619,7 +1893,8 @@ def hooks_active(root):
 # always misses a program that can start another one. More names for one repo: "box_host_allow" in .factory.json.
 BOX_HOST_OK = {
     "cat", "head", "tail", "wc", "ls", "dir", "stat", "file", "diff", "cmp", "comm", "sha256sum", "md5sum", "grep", "egrep", "fgrep", "rg",
-    "find", "sort", "uniq", "cut", "tr", "nl", "tac", "rev", "paste", "column", "seq", "tee", "echo", "printf", "true", "false", "test", "[", "[[",
+    "find", "sort", "uniq", "cut", "tr", "nl", "tac", "rev", "paste", "column", "fold", "expand", "unexpand", "fmt", "strings",
+    "seq", "tee", "echo", "printf", "true", "false", "test", "[", "[[",
     "pwd", "cd", "pushd", "popd", "which", "where", "type", "basename", "dirname", "realpath", "readlink", "date", "sleep", "wait", "mkdir",
     "touch", "cp", "mv", "rm", "rmdir", "chmod", "sed", "git", "jq", "curl", "wget", "du", "df", "tree", "od", "xxd", "hexdump",
     "base64", "uname", "whoami", "id", "hostname", "exit", "return", "break", "continue", "shift", "set", "unset", "read", ":", "expr",
@@ -1637,14 +1912,14 @@ BOX_MSG = ("`{0}` isn't one of the programs an agent runs on this machine in a r
 
 def mask_quotes(cmd):
     """The command with quoted text replaced by a placeholder, so `grep "a|b" f` is one command and not two. Text a shell
-    could still run stays visible: a double-quoted string holding `$(`, and everything when the quoting is of a kind this
+    could still run stays visible: a double-quoted string holding unescaped `$(`, and everything when the quoting is of a kind this
     scanner doesn't follow exactly (then the whole command is judged as written, which refuses more, never less)."""
-    if "`" in cmd or '\\"' in cmd or "\\'" in cmd or "<#" in cmd:
+    if "`" in cmd or "<#" in cmd:
         return cmd
     out, i, n, pending, word_start = [], 0, len(cmd), None, True
     while i < n:
         c = cmd[i]
-        if c == "\\":
+        if c == "\\" and i + 1 < n:
             out.append(cmd[i:i + 2])
             i, word_start = i + 2, False
         elif c == "'":
@@ -1654,25 +1929,43 @@ def mask_quotes(cmd):
             out.append("Q")
             i, word_start = j + 1, False
         elif c == '"':
-            j = cmd.find('"', i + 1)
-            if j < 0:
+            j, has_subst = i + 1, False
+            while j < n:
+                if cmd[j] == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if cmd[j] == '"':
+                    break
+                if cmd[j] == "$" and cmd[j + 1:j + 2] == "(":
+                    has_subst = True
+                j += 1
+            if j >= n or cmd[j] != '"':
                 return cmd
             inner = cmd[i + 1:j]
-            out.append(" " + inner + " " if "$(" in inner else "Q")
+            out.append(" " + inner + " " if has_subst else "Q")
             i, word_start = j + 1, False
         elif c == "#" and word_start:  # a comment runs to the end of the line; a quote inside it opens nothing
             j = cmd.find("\n", i)
             i = n if j < 0 else j
-        elif cmd.startswith("<<", i) and not cmd.startswith("<<<", i) and (m := re.match(r"<<-?[ \t]*(['\"])(\w+)\1", cmd[i:])):
-            pending = m.group(2)  # a here-document with a quoted end word is text for the command's input, never run
+        elif cmd.startswith("<<", i) and not cmd.startswith("<<<", i) and (m := re.match(r"<<(-?)[ \t]*(?:(['\"])(\w+)\2|(\w+))", cmd[i:])):
+            pending = (m.group(3) or m.group(4), bool(m.group(2)), bool(m.group(1)))
             out.append("<<H")
             i, word_start = i + m.end(), False
         elif c == "\n" and pending:
+            delim, quoted_h, strip_t = pending
+            pending = None
             lines = cmd[i + 1:].split("\n")
-            end = next((k for k, l in enumerate(lines) if l.strip() == pending), len(lines) - 1)
-            i += 1 + sum(len(l) + 1 for l in lines[:end + 1])
+            end = next((k for k, l in enumerate(lines)
+                        if (l.lstrip("\t").rstrip("\r") if strip_t else l.rstrip("\r")) == delim), None)
+            if end is not None:
+                body = "\n".join(lines[:end])
+                if quoted_h or ("$(" not in body and "`" not in body):
+                    i += 1 + sum(len(l) + 1 for l in lines[:end + 1])
+                    out.append("\n")
+                    word_start = True
+                    continue
             out.append("\n")
-            pending, word_start = None, True
+            i, word_start = i + 1, True
         else:
             out.append(c)
             i, word_start = i + 1, c in " \t\n|&;()<>"
@@ -1946,7 +2239,7 @@ def outside_write(root, cmd, cwd=None):
         if head in MAY_WRITE:
             sep = sort_sep_indices(head, args)
             targets += [(head, x) for idx, x in enumerate(args) if idx not in sep and (re.match(r"^['\"]?(?:/|~|\\|[A-Za-z]:|\.\.)", x) or "/" in x.strip("'\"").lstrip("./")[:1])]
-    targets += [(">", m.group(2)) for m in re.finditer(r"(?<![<>=\-])(?:\d|&)?>{1,2}\|?[ \t]*([\"']?)([^\s;|&()<>\"']+)\1", cmd)]
+    targets += [(">", t) for t in _unquoted_redirects(cmd)]
     for head, t in targets:
         word = t.strip("'\"").split("=", 1)[-1] if re.match(r"^(?:of|--output|--target-directory|-t)=", t.strip("'\"")) else t.strip("'\"")
         if word.lower() in DEV_SINKS or re.fullmatch(r"\d+", word) or not word:
@@ -2163,9 +2456,9 @@ def word_refusal(root, cmd):
     kit_msg = ("The kit's own files, the instruction files (CLAUDE.md, AGENTS.md...), the spec folder and the leader's "
                "documents in .tasks/ are the leader's, however they are spelled (a wildcard, quotes, an escape). Agents read "
                "them by their full name (cat, grep, head, tail, ls, diff, git show); what you need changed goes in your notes.")
-    # redirect targets: written whatever the program is
-    for m in re.finditer(r"(?<![<>=\-])(?:\d|&)?>{1,2}\|?[ \t]*([^\s;|&()<>]+)", cmd):
-        for _, forms in shell_words(m.group(1)):
+    # redirect targets: written whatever the program is (unquoted `>` only, so `grep "a > b"` is never treated as a redirect)
+    for raw_t in _unquoted_redirects(cmd):
+        for _, forms in shell_words(raw_t):
             if any(reaches(f, targets) for f in forms):
                 return kit_msg
     for head, args, raw in segments(cmd):
@@ -2204,8 +2497,8 @@ def word_refusal(root, cmd):
     return None
 
 
-def shell_check(root, cmd, cwd=None):
-    """Why an agent's command is refused, or None. Network and container tools always; with a box, anything that runs project code here."""
+def shell_check(root, cmd, cwd=None, depth=0):
+    """Why an agent's command is refused, or None. Network and container tools always; in strict box mode, anything that runs project code here."""
     # A kit script is named by a path relative to the repository root. From another folder, or after a `cd` on the same
     # line, that path could reach a file an agent put there under the same name.
     try:
@@ -2213,8 +2506,9 @@ def shell_check(root, cmd, cwd=None):
     except Exception:
         off_root = True
     cfg = factory_cfg(root)
-    box = bool(cfg.get("box"))
-    host_cmd = mask_box_run(cmd) if box else cmd
+    has_box = bool(str(cfg.get("box") or "").strip())
+    box_strict = effective_box_mode(cfg) == "strict"
+    host_cmd = mask_box_run(cmd) if has_box else cmd
     moved = any(h in CD_HEADS for h, _, _ in segments(host_cmd))
     if re.search(r"(?:^|[\s;&|(`])(?:export\s+|env\s+(?:-\S+\s+)*)?(?:FACTORY_[A-Z_]+|GATE_ALLOW_SUPPRESSION|GATE_BASE|GIT_[A-Z_]+"
                  r"|AGENT_DEVICE_CMD|WEB_PLAYWRIGHT_CMD|EAS_CMD|ADB_SERIAL|ANDROID_HOME|ANDROID_SDK_ROOT|BOX_START_WAIT|NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONSTARTUP"
@@ -2353,7 +2647,29 @@ def shell_check(root, cmd, cwd=None):
                 if w in CONTAINER_HEADS or w in ("ssh", "scp", "sftp") or w in NET_HEADS and not local_only(args[i + 1:], w):
                     return (f"`{raw}` would start `{w}`: agents run no containers and reach nothing on the network but this "
                             "machine, through a wrapper or not.")
-        if not box:
+        if depth < 3:
+            eval_scripts = []
+            if head in ("sh", "bash", "zsh", "dash", "ksh", "pwsh", "powershell", "cmd"):
+                for idx, a in enumerate(args[:-1]):
+                    if re.fullmatch(r"(?i)(?:-[a-z]*c|-command|/c)", a.strip("'\"")):
+                        eval_scripts.append(args[idx + 1])
+            elif head in ("watch", "parallel"):
+                eval_scripts = [a for a in args if not a.strip("'\"").startswith("-")]
+            elif head == "env":
+                for idx, a in enumerate(args):
+                    ca = a.strip("'\"")
+                    if ca in ("-S", "--split-string") and idx + 1 < len(args):
+                        eval_scripts.append(args[idx + 1])
+                    elif ca.startswith("--split-string="):
+                        eval_scripts.append(ca.split("=", 1)[1])
+            for sc in eval_scripts:
+                s = sc.strip()
+                if len(s) >= 2 and s[0] == s[-1] and s[0] in "'\"":
+                    s = s[1:-1]
+                r = shell_check(root, s, cwd=cwd, depth=depth + 1)
+                if r:
+                    return r
+        if not box_strict:
             continue
         scripty = (".sh", ".py", ".js", ".mjs", ".ts", ".cmd", ".bat", ".ps1")
         if (head in WRAPPER_HEADS or head.startswith("-")) and any(  # "-n": what is left of `nice -n 5 <program>`
@@ -2367,7 +2683,7 @@ def shell_check(root, cmd, cwd=None):
         if head in TOOLCHAIN_HEADS or raw.startswith(("./", "../")) or raw.lower().endswith(scripty):
             return (f"`{raw}` would run project code on this machine. This repo has a box: use `bash scripts/box.sh run \"<cmd>\"` "
                     "(tests, scripts, builds; offline) or `bash scripts/gate.sh <ID>`.")
-    if box:
+    if box_strict:
         extra = cfg.get("box_host_allow")
         return box_host_check(host_cmd, extra if isinstance(extra, list) else (), root)
     return None
@@ -2437,6 +2753,65 @@ LW_MUTATORS = {"tee", "cp", "mv", "rm", "rmdir", "ln", "dd", "truncate", "instal
                 "patch", "mkdir", "unlink", "shred"}
 LW_RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "eval", "exec", "env", "xargs", "sudo", "nohup", "timeout", "nice",
                  "command", "builtin", "time", "watch", "parallel"}
+LW_SHELL_EVALS = {"sh", "bash", "zsh", "dash", "ksh", "eval", "watch", "parallel", "cmd", "pwsh", "powershell"}
+LW_PASS_WRAPPERS = LW_RUNNERS - LW_SHELL_EVALS
+
+
+def _strip_unquoted_heredocs(cmd):
+    """Collapse closed unquoted heredoc bodies `<<EOF ... EOF` before `shlex` parsing, returning `(cleaned, extra_subst_bodies)`
+    so plain text/apostrophes/`>` inside heredoc bodies don't break `lw_words` while any `$(...)`/backtick inside them is still checked."""
+    out, bodies, i, n, q, word_start, pending = [], [], 0, len(cmd), "", True, None
+    while i < n:
+        c = cmd[i]
+        if q == "'":
+            q = "" if c == "'" else q
+            out.append(c)
+            i += 1
+            continue
+        if c == "\\" and i + 1 < n:
+            out.append(cmd[i:i + 2])
+            i, word_start = i + 2, False
+            continue
+        if q == '"':
+            q = "" if c == '"' else q
+            out.append(c)
+            i += 1
+            continue
+        if c in "'\"":
+            q = c
+            out.append(c)
+            i, word_start = i + 1, False
+            continue
+        if c == "#" and word_start:
+            j = cmd.find("\n", i)
+            out.append(cmd[i:] if j < 0 else cmd[i:j])
+            i = n if j < 0 else j
+            continue
+        if cmd.startswith("<<", i) and not cmd.startswith("<<<", i) and (i == 0 or cmd[i - 1] != "<"):
+            m = re.match(r"<<(-?)[ \t]*(\w+)", cmd[i:])
+            if m:
+                pending = (m.group(2), bool(m.group(1)))
+                out.append("<<H")
+                i, word_start = i + m.end(), False
+                continue
+        if c == "\n" and pending is not None:
+            delim, strip_t = pending
+            pending = None
+            lines = cmd[i + 1:].split("\n")
+            end = next((k for k, l in enumerate(lines)
+                        if (l.lstrip("\t").rstrip("\r") if strip_t else l.rstrip("\r")) == delim), None)
+            if end is not None:
+                body = "\n".join(lines[:end])
+                if "$(" in body or "`" in body:
+                    _, sb = subst_mask(body)
+                    bodies.extend(sb)
+                i += 1 + sum(len(l) + 1 for l in lines[:end + 1])
+                out.append("\n")
+                word_start = True
+                continue
+        out.append(c)
+        i, word_start = i + 1, c in " \t\n|&;()<>"
+    return "".join(out), bodies
 
 
 def lw_words(cmd):
@@ -2451,27 +2826,85 @@ def lw_words(cmd):
 
 
 def lw_commands(cmd, depth=0):
-    """The simple commands in cmd, each a list of words, with the redirect operators kept as words. A word that is itself
-    shell text (the argument of `bash -c`, `eval`, a quoted string with an operator or a space and a `>`) is split again
-    and its commands added. None when some part can't be split."""
-    words = lw_words(cmd)
-    if words is None or depth > 3:
+    """The simple commands in cmd, each a list of words, with the redirect operators kept as words. Recurses into
+    command substitutions (`$(...)`, backticks) and shell-evaluator script arguments (`bash -c`, `eval`, `env -S`, etc.),
+    but NOT into non-shell data arguments (`awk`, `grep`, `python -c`, `node -e`). None when some part can't be split."""
+    if depth > 3:
+        return None
+    masked, subst_bodies = subst_mask(cmd)
+    cleaned, hd_bodies = _strip_unquoted_heredocs(masked)
+    subst_bodies = subst_bodies + hd_bodies
+    words = lw_words(cleaned)
+    if words is None:
         return None
     out, cur = [], []
+
+    def finish_cmd(cwords):
+        if not cwords:
+            return True
+        out.append(cwords)
+        args = [w for j, w in enumerate(cwords) if not (set(w) <= LW_OPS and w)
+                and not (j and ">" in cwords[j - 1] and set(cwords[j - 1]) <= LW_OPS)]
+        k = 0
+        env_s_scripts = []
+        while k < len(args):
+            nm = re.sub(r"\.exe$", "", norm(args[k]).rsplit("/", 1)[-1].lower())
+            if nm == "env":
+                j = k + 1
+                while j < len(args) and (args[j].startswith("-") or re.match(r"^[A-Za-z_]\w*=", args[j])):
+                    if args[j] in ("-S", "--split-string") and j + 1 < len(args):
+                        env_s_scripts.append(args[j + 1])
+                        j += 2
+                        continue
+                    if args[j].startswith("--split-string="):
+                        env_s_scripts.append(args[j].split("=", 1)[1])
+                    j += 1
+                k = j
+                continue
+            if re.match(r"^[A-Za-z_]\w*=", args[k]) or nm in LW_PASS_WRAPPERS or (k and args[k].startswith("-")) or (k and re.fullmatch(r"\d+[smhd]?", args[k])):
+                k += 1
+                continue
+            break
+        for sc in env_s_scripts:
+            inner = lw_commands(sc, depth + 1)
+            if inner is None:
+                return False
+            out.extend(inner)
+        if k >= len(args):
+            return True
+        prog = re.sub(r"\.exe$", "", norm(args[k]).rsplit("/", 1)[-1].lower())
+        rest = args[k + 1:]
+        scripts = []
+        if prog == "eval":
+            if rest:
+                scripts.append(" ".join(rest))
+        elif prog in ("watch", "parallel"):
+            scripts.extend(a for a in rest if not a.startswith("-"))
+        elif prog in ("sh", "bash", "zsh", "dash", "ksh", "cmd", "pwsh", "powershell"):
+            for idx, a in enumerate(rest[:-1]):
+                if re.fullmatch(r"(?i)(?:-[a-z]*c|-command|/c)", a):
+                    scripts.append(rest[idx + 1])
+        for sc in scripts:
+            inner = lw_commands(sc, depth + 1)
+            if inner is None:
+                return False
+            out.extend(inner)
+        return True
+
     for w in words:
         if w and set(w) <= LW_OPS and ">" not in w and "<" not in w:
-            if cur:
-                out.append(cur)
+            if not finish_cmd(cur):
+                return None
             cur = []
             continue
         cur.append(w)
-        if re.search(r"[\s;&|<>`]|\$\(", w) and not (w and set(w) <= LW_OPS):
-            inner = lw_commands(w, depth + 1)
-            if inner is None:
-                return None
-            out.extend(inner)
-    if cur:
-        out.append(cur)
+    if not finish_cmd(cur):
+        return None
+    for b in subst_bodies:
+        inner = lw_commands(b, depth + 1)
+        if inner is None:
+            return None
+        out.extend(inner)
     return out
 
 
@@ -2483,7 +2916,7 @@ def plain_inside(root, t, cwd_moved):
     low = t.lower()
     if low in ("/dev/null", "nul", "/dev/stdout", "/dev/stderr"):
         return True
-    if not t or re.search(r"\$[{(\w]|`", t) or t.startswith("~"):
+    if not t or SUBST in t or re.search(r"\$[{(\w]|`", t) or t.startswith("~"):
         return False
     comps = [c for c in t.split("/") if c]
     if any(fnmatch.fnmatchcase("..", c) for c in comps):
@@ -2853,8 +3286,26 @@ def load_json(p):
         return None
 
 
+BOX_MODES = ("strict", "ship", "off")
+
+
 def factory_cfg(root):
     return load_json(root / ".factory.json") or {}
+
+
+def effective_box_mode(cfg):
+    """Resolve the effective Docker box mode: 'strict' (all gates + agent host lockdown), 'ship' (fast host task/--red
+    gates + Docker for deps/probes/--full ship), or 'off' (first-class host-native mode). Unset with 'box' stays 'strict'
+    for backward compatibility."""
+    has_box = bool(str((cfg or {}).get("box") or "").strip())
+    raw = (cfg or {}).get("box_mode")
+    if isinstance(raw, str):
+        m = raw.strip().lower()
+        if m == "off":
+            return "off"
+        if m in ("ship", "strict"):
+            return m if has_box else "off"
+    return "strict" if has_box else "off"
 
 
 def find_bash():
@@ -3284,22 +3735,38 @@ def doctor(root):
                 add("WARN", "gate speed", f"last {len(recent_g)} task gates averaged {avg_s:.0f}s (max {max(recent_g)}s; target <=45s) — {hint}")
     rc, out = run(["docker", "version", "--format", "{{.Server.Version}}"], timeout=10)
     docker_ok = rc == 0
-    add("OK" if docker_ok else "WARN", "Docker", out.strip()[:40] if docker_ok else "not running or not installed (the box needs it)")
     cfg = factory_cfg(root)
     box = cfg.get("box")
-    if not box:
+    raw_bm = cfg.get("box_mode")
+    bmode = effective_box_mode(cfg)
+    bm_str = raw_bm.strip().lower() if isinstance(raw_bm, str) else ""
+    if bm_str == "off":
+        add("OK", "Docker", out.strip()[:40] if docker_ok else "not needed (box_mode=off)")
+    else:
+        add("OK" if docker_ok else "WARN", "Docker", out.strip()[:40] if docker_ok else "not running or not installed (the box needs it)")
+    if raw_bm is not None and (not isinstance(raw_bm, str) or bm_str not in BOX_MODES):
+        add("FAIL", "box", f'unknown "box_mode": {raw_bm!r} in .factory.json (choose "ship", "strict", or "off")')
+    elif bm_str in ("ship", "strict") and not box:
+        add("FAIL", "box", f'"box_mode": "{bm_str}" requires "box": "<name>" in .factory.json (or use "box_mode": "off")')
+    elif bm_str == "off":
+        add("OK", "box", "mode=off: host gates + git hooks + CI (no local Docker container)")
+    elif not box:
         why = str(cfg.get("no_box") or "").strip()
         add("WARN" if why else "FAIL", "box", ('no box, by choice ("no_box": "' + why[:80] + '")' if why else 'no "box" in .factory.json')
             + ': installs and tests run on this machine as you, where project code can read the gate\'s signing key, so a gate stamp proves little. '
-              'Set "box": "node" or "python" (another stack: copy a Dockerfile into scripts/box/), then `bash scripts/box.sh build`'
-            + ("" if why else '. A repo that truly can\'t use one says why: "no_box": "<reason>"'))
+              'Set "box": "node" or "python" (add "box_mode": "ship" for fast host task gates + Docker at ship, or "box_mode": "off" for host-only)'
+            + ("" if why else '. A repo that truly can\'t use one says why: "no_box": "<reason>" (or "box_mode": "off")'))
     elif not (root / "scripts" / "box" / f"{box}.Dockerfile").is_file():
         add("FAIL", "box", f"scripts/box/{box}.Dockerfile not found")
     elif not docker_ok:
-        add("FAIL", "box", f'"box": "{box}" but Docker is not running: every gate run will be class=env')
+        if bmode == "ship":
+            add("WARN", "box", f'mode=ship ("box": "{box}"): fast host task gates work now; start Docker before `box.sh install` or `gate.sh --full`')
+        else:
+            add("FAIL", "box", f'"box": "{box}" but Docker is not running: every gate run will be class=env')
     else:
         rc, out = run(["bash", "scripts/box.sh", "status"], cwd=root, timeout=30, env=quick)
-        add("WARN" if "no image" in out or rc != 0 else "OK", "box", out.strip().replace("\n", "; ")[:200])
+        pfx = "mode=ship (host task gates, Docker for deps & --full); " if bmode == "ship" else ""
+        add("WARN" if "no image" in out or rc != 0 else "OK", "box", (pfx + out.strip().replace("\n", "; "))[:200])
     deps_cmd = first_cmd(root / "scripts" / "gate.deps.cmd")
     add("OK" if deps_cmd else "WARN", "dependency check", deps_cmd[:80] if deps_cmd else "scripts/gate.deps.cmd is empty: no audit of new dependencies")
     if cfg.get("acceptance_check") is False:
@@ -3435,7 +3902,7 @@ def doctor(root):
         rows = [l for l in read(fl).splitlines() if l.strip() and not l.strip().startswith("#")]
         stale = [l.split("|")[0].strip() for l in rows if not re.search(r"\d{4}-\d{2}-\d{2}", l) or re.search(r"\d{4}-\d{2}-\d{2}", l).group(0) < today]
         add("WARN" if stale else "OK", "flaky list", f"{len(rows)} entries" + (f"; expired or no expiry date (ignored): {', '.join(stale[:5])}" if stale else ""))
-    if box and docker_ok:
+    if bmode in ("strict", "ship") and box and docker_ok:
         add("OK", "install scripts", "dependencies install inside the box, not with your rights")
     elif (root / "pnpm-lock.yaml").is_file():
         rc, out = run(["pnpm", "--version"], timeout=30)
@@ -3653,6 +4120,47 @@ def dirs_unset(root, name):
     return (f"DIRS=ERROR {err}", 1) if err else (f"DIRS=UNSET {name}", 0)
 
 
+def dirs_copy_in(root, name, src_arg, dest_rel=None, overwrite=False):
+    """Human-gated copy of one plain file from this repository or temp dir into a mapped read_only_dirs folder."""
+    import shutil
+    st = {d["name"]: d for d in dirs_status(root)}
+    if name not in st:
+        return f"DIRS=ERROR '{name}' is not in .factory.json \"read_only_dirs\"", 2
+    if st[name]["state"] != "ok":
+        return f"DIRS=ERROR '{name}' is not mapped to an existing folder on this machine (state={st[name]['state']})", 2
+    dst_dir = Path(st[name]["path"])
+    raw_src = norm(src_arg or "").strip()
+    if not raw_src or SECRET_FILES.search(raw_src) or ".git" in [c.lower() for c in raw_src.split("/")]:
+        return f"DIRS=ERROR refusing source '{src_arg}' (empty, secret, or .git path)", 2
+    src_path = Path(raw_src) if (os.path.isabs(raw_src) or re.match(r"^[A-Za-z]:/", raw_src)) else (Path(root) / raw_src)
+    if src_path.is_symlink() or not src_path.is_file():
+        return f"DIRS=ERROR source '{src_arg}' must be an existing plain file (not a folder or symlink)", 2
+    src_real = norm(os.path.realpath(str(src_path)))
+    tmp_real = norm(os.path.realpath(tempfile.gettempdir())).rstrip("/") + "/"
+    cmp = (lambda x: x.lower()) if FOLD_CASE else (lambda x: x)
+    in_repo = own_tree(root, src_real) and _no_symlink_under(root, src_path)
+    in_tmp = cmp(src_real).startswith(cmp(tmp_real)) or (os.name != "nt" and src_real.startswith("/tmp/"))
+    if not (in_repo or in_tmp):
+        return f"DIRS=ERROR source '{src_arg}' must lie inside this repository or the temp folder", 2
+    rel_out = norm(dest_rel if dest_rel is not None else src_path.name).strip("/")
+    parts = [p for p in rel_out.split("/") if p]
+    if not rel_out or not parts or any(p in (".", "..") for p in parts) or ":" in rel_out or "\x00" in rel_out:
+        return f"DIRS=ERROR invalid destination relative path '{dest_rel or ''}'", 2
+    cur = dst_dir
+    if cur.is_symlink():
+        return f"DIRS=ERROR mapped folder '{norm(dst_dir)}' is a symlink", 2
+    for p in parts:
+        cur = cur / p
+        if cur.is_symlink():
+            return f"DIRS=ERROR destination '{norm(cur)}' is or lies under a symlink", 2
+    dst_file = dst_dir / rel_out
+    if dst_file.exists() and not overwrite:
+        return f"DIRS=ERROR {norm(dst_file)} already exists (pass --overwrite to replace it)", 2
+    dst_file.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src_path, dst_file)
+    return f"DIRS=COPIED name={name} src={raw_src} dst={norm(dst_file)} bytes={dst_file.stat().st_size}", 0
+
+
 def dirs_args(root):
     """`--add-dir "<path>"` for each mapped folder, as text for a launcher FILE (scripts/launch-leader.sh writes it into
     start-leader.sh/.cmd, where the quotes are syntax). Not for `claude $(...)`: there the quotes would be part of the
@@ -3792,6 +4300,7 @@ def upgrade(root, src, apply=False, core_only=False):
     if not core_only and str(cfg.get("harness") or "claude").lower() != "claude" and not (root / ".claude").is_dir():
         core_only = True
     target_files = {p: h for p, h in new["files"].items() if not (core_only and CLAUDE_ONLY_RE.match(p))}
+    old_files = old.get("files") or {}
     plan = []
     for p in sorted(target_files):
         dst = root / p
@@ -3800,15 +4309,19 @@ def upgrade(root, src, apply=False, core_only=False):
             plan.append(("ADD", p))
         elif cur == target_files[p]:
             plan.append(("SAME", p))
-        elif (old.get("files") or {}).get(p) == cur:
+        elif old_files.get(p) == cur:
             plan.append(("UPDATE", p))
+        elif old_files.get(p) == target_files[p]:
+            plan.append(("CUSTOM", p))  # customized locally, and the kit template did not change since `old`: keep without .new spam
         else:
-            plan.append(("KEEP", p))  # changed here (or pre-manifest): the new version goes to <file>.new
-    gone = [p for p in (old.get("files") or {}) if p not in target_files and not (core_only and CLAUDE_ONLY_RE.match(p))]
-    lines = [f"{a:<6} {p}" + (f"  (changed here; the kit's version goes to {p}.new)" if a == "KEEP" else "")
+            plan.append(("KEEP", p))  # changed here AND kit changed (or pre-manifest): the new version goes to <file>.new
+    gone = [p for p in old_files if p not in target_files and not (core_only and CLAUDE_ONLY_RE.match(p))]
+    lines = [f"{('KEEP' if a == 'CUSTOM' else a):<6} {p}"
+             + (f"  (changed here; the kit's version goes to {p}.new)" if a == "KEEP"
+                else "  (customized here; kit version unchanged)" if a == "CUSTOM" else "")
              for a, p in plan if a != "SAME"]
     lines += [f"GONE   {p}  (no longer in the kit; left in place)" for p in gone]
-    touched = {p for a, p in plan if a != "SAME"}
+    touched = {p for a, p in plan if a not in ("SAME", "CUSTOM")}
     sp = root / ".claude" / "settings.json"
     tpl_s = load_json(src / ".claude" / "settings.factory.json") if not core_only else None
     cur_s = load_json(sp) if (not core_only and sp.is_file()) else None
@@ -3850,7 +4363,7 @@ def upgrade(root, src, apply=False, core_only=False):
     for name, miss in ign.items():
         lines.append(f"IGNORE {name}: {'adds' if apply else 'would add'} {', '.join(miss)} (it lists kit files, so they stay as shipped)")
     # A link on the way to a file would send the write somewhere else, so nothing is written until every path is plain.
-    dests = ([p + ".new" if a == "KEEP" else p for a, p in plan if a != "SAME"] + list(ign) + [MANIFEST]
+    dests = ([p + ".new" if a == "KEEP" else p for a, p in plan if a not in ("SAME", "CUSTOM")] + list(ign) + [MANIFEST]
              + [n for n, w in ((".claude/settings.json", settings_will_merge), ("CLAUDE.md", claude_will_merge), ("AGENTS.md", agents_will_merge)) if w])
     linked = [p for p in dests if not _no_symlink_under(root, root / p)]
     if linked:
@@ -3891,9 +4404,9 @@ def upgrade(root, src, apply=False, core_only=False):
             am_path.write_bytes((updated_am.replace("\n", nl) if nl != "\n" else updated_am).encode("utf-8"))
         (root / ".factory").mkdir(exist_ok=True)
         shutil.copyfile(src / MANIFEST, root / MANIFEST)
-    n = {a: sum(1 for x, _ in plan if x == a) for a in ("ADD", "UPDATE", "KEEP", "SAME")}
+    n = {a: sum(1 for x, _ in plan if x == a) for a in ("ADD", "UPDATE", "KEEP", "CUSTOM", "SAME")}
     lines.append(f"UPGRADE={'DONE' if apply else 'PLAN'} from={old.get('version')} to={new.get('version')} add={n['ADD']} "
-                 f"update={n['UPDATE']} keep={n['KEEP']} same={n['SAME']} gone={len(gone)}"
+                 f"update={n['UPDATE']} keep={n['KEEP'] + n['CUSTOM']} same={n['SAME']} gone={len(gone)}"
                  + (" layer=core" if core_only else "") + ("" if apply else "  (dry run: add --apply)"))
     if apply:
         lines.append("next: merge each <file>.new (for Edit-denied paths like .github/workflows/*, write the merged file under "
@@ -3947,7 +4460,7 @@ def take(root, tid, wt):
     git(root, "worktree", "remove", "--force", "--force", str(wt))
     if branch.startswith("worktree-"):
         git(root, "branch", "-D", branch)
-    if factory_cfg(root).get("box"):
+    if effective_box_mode(factory_cfg(root)) in ("strict", "ship") and (root / "scripts" / "box.sh").is_file():
         run(["bash", "scripts/box.sh", "gc"], cwd=root, timeout=120)  # the worktree's box volumes go with it
     log_telemetry(root, "take", task=tid, outcome="ok", files=n)
     return f"TAKE=OK task={tid} files={n} (staged here; now run `bash scripts/gate.sh {tid}`, then commit)", 0
@@ -4117,7 +4630,7 @@ def web_runner_note(root):
     import shutil
     if not (root / "scripts" / "web.sh").is_file():
         return "scripts/web.sh not installed (only web UIs need it)"
-    boxed = bool(factory_cfg(root).get("box"))
+    boxed = effective_box_mode(factory_cfg(root)) == "strict"
     how = None
     if importlib.util.find_spec("playwright") is not None:
         how = "Python playwright found"
@@ -4502,6 +5015,53 @@ def trust_repo_id(root):
     return norm(os.path.realpath(str(git_common_dir(root) or root))).lower()
 
 
+_SENSITIVE_LOCAL_ALLOW_RE = re.compile(
+    r"(?i)factory\.py|box\.sh|gate\.sh|device\.sh|adb\.sh|web\.sh|hook\.sh|launch-leader\.sh|selftest\.sh"
+    r"|\.githooks|\.husky|\.claude|\.factory|FACTORY_UNLOCK|GATE_ALLOW_SUPPRESSION|--no-verify|push\s+(?:--force|-f)")
+_BROAD_LOCAL_ALLOW_RE = re.compile(
+    r"^(?:Bash|PowerShell)(?:\(\s*\*\s*\))?$|^Bash\(\s*(?:bash|sh|zsh|dash|ksh|python3?|py|env|sudo|cmd|pwsh|powershell)\s*\*?\s*\)$", re.I)
+
+
+def settings_local_trust_hash(path):
+    """Trust hash for `.claude/settings.local.json`: covers hooks, env, mcpServers, permission modes, and any dangerous
+    or kit-touching permission rule, while ignoring narrow user-clicked UI `permissions.allow` rules and `dirs set`
+    `Edit(//...)` deny rules so routine UI clicks don't trigger mid-build trust halts."""
+    import hashlib
+    d = load_json(path)
+    if not isinstance(d, dict):
+        return file_hash(path)
+    norm_d = dict(d)
+    perms_raw = d.get("permissions")
+    if isinstance(perms_raw, dict):
+        perms = dict(perms_raw)
+        if isinstance(perms.get("allow"), list):
+            kept_allow = []
+            for r in perms["allow"]:
+                if not isinstance(r, str):
+                    kept_allow.append(r)
+                    continue
+                if r.startswith(("Edit(", "Write(", "NotebookEdit(")):
+                    if r not in ("Edit(.tasks/**)", "Write(.tasks/**)"):
+                        kept_allow.append(r)
+                elif _BROAD_LOCAL_ALLOW_RE.match(r) or _SENSITIVE_LOCAL_ALLOW_RE.search(r):
+                    kept_allow.append(r)
+            if kept_allow:
+                perms["allow"] = kept_allow
+            else:
+                perms.pop("allow", None)
+        if isinstance(perms.get("deny"), list):
+            kept_deny = [r for r in perms["deny"] if not (isinstance(r, str) and re.match(r"^Edit\(//[^)]+/\*\*\)$", r))]
+            if kept_deny:
+                perms["deny"] = kept_deny
+            else:
+                perms.pop("deny", None)
+        if perms:
+            norm_d["permissions"] = perms
+        else:
+            norm_d.pop("permissions", None)
+    return hashlib.sha256(json.dumps(norm_d, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
 def trust_files(root, kit_own=None):
     """{path: hash} of the repo's instruction, settings, hook and command files, minus the kit's own unchanged files. The kit's
     file list (kit.json) decides which files count as "the kit's own", so it is one of the files the human approves:
@@ -4525,13 +5085,14 @@ def trust_files(root, kit_own=None):
             return False
         return bool(t and common and t.parent == common / "worktrees")
     for dp, dns, fns in os.walk(root):
-        dns[:] = sorted(d for d in dns if d not in TRUST_SKIP and not own_worktree(Path(dp) / d))
+        in_claude = Path(dp).name == ".claude"
+        dns[:] = sorted(d for d in dns if d not in TRUST_SKIP and not (in_claude and d == "worktrees") and not own_worktree(Path(dp) / d))
         found += [Path(dp) / n for n in sorted(fns) if n.lower() in TRUST_ANYWHERE]
     for f in found:
         rel = norm(f.relative_to(root))
-        if rel in out or rel == TRUST_LOCK or not f.is_file():
+        if rel in out or rel == TRUST_LOCK or rel.endswith(".new") or not f.is_file():
             continue
-        h = file_hash(f)
+        h = settings_local_trust_hash(f) if rel == LOCAL_SETTINGS else file_hash(f)
         if kit.get(rel) == h:
             if kit_own is not None and rel not in kit_own:
                 kit_own.append(rel)
@@ -5170,7 +5731,7 @@ def review_eval(root, argv):
         vf = root / ".tasks" / f"eval-{cid}.verify.md"   # the same second opinion a real review gets: does it keep a real bug?
         verdicts = dict(VERIFY_ROW.findall(read(vf))) if vf.is_file() else None
         if exp == "CLEAN":
-            fm = FILE_VERDICT.search(body)
+            fm = last_file_verdict(body)
             flagged = bool(re.search(r"^\s*\d+\.\s+\S", imp, re.M)) or bool(fm and fm.group(1) == "CHANGES")
             word = "clean" if not flagged else "flagged" if verdicts is None else "flagged-kept" if "CONFIRMED" in verdicts.values() else "flagged-dropped"
             note = {"flagged": " (the reviewer flagged a change that has no bug)", "flagged-kept": " (flagged, and the verify step kept it)",
@@ -5875,7 +6436,13 @@ def invariants_gate(root, name, mode, log, tree):
     if not spec and not items:
         return "invariant check: no spec (no `Spec:` line in the task file, no open feature in .tasks/STATE.md)\nINVARIANTS=SKIP checked=0", 0
     if not items:
-        return ("RED=FAIL missing=\"no invariant names " + name + "\"", 1) if mode == "red" else ("INVARIANTS=OK checked=0", 0)
+        if mode == "red":
+            sp_name = norm(spec.relative_to(root)) if spec else "active spec"
+            hint = (f"NOTE {name}: no `## Invariants` line in {sp_name} names ({name}), and .tasks/{name}.md has no `Re-prove:` line — "
+                    f"Acceptance / Threat-note unit tests do not use --red (run `bash scripts/gate.sh {name}` directly, or add `({name})` "
+                    f"to the spec's `## Invariants` line / `Re-prove: <spec> I<n>` to .tasks/{name}.md)")
+            return f"{hint}\nRED=FAIL missing=\"no invariant names {name}\"", 1
+        return "INVARIANTS=OK checked=0", 0
     text = read(log) if log and Path(log).is_file() else ""
     runs, lines, missing = model_runs(text), [], []
 
@@ -6101,6 +6668,9 @@ def _runner_sig(seg):
         return ("pytest", subd)
     if low[0] in ("vitest", "jest") or (low[0] in ("npx", "pnpx", "bunx") and len(low) > 1 and low[1] in ("vitest", "jest")):
         return (low[1] if low[0] in ("npx", "pnpx", "bunx") else low[0], subd)
+    if (low[0] in ("node", "nodejs", "tsx") and "--test" in low[1:]) or (
+            low[0] in ("npx", "pnpx", "bunx") and len(low) > 1 and low[1] == "tsx" and "--test" in low[2:]):
+        return ("node-test", subd)
     if low[:2] == ["cargo", "test"]:
         return ("cargo-test", subd)
     if low[:2] == ["go", "test"]:
@@ -6208,6 +6778,19 @@ def red_prep(root, segs, at, files):
     return keep, [f[len(where) + 1:] for f in files]
 
 
+def _strip_not_slow_marker(expr):
+    """Remove `not slow` from a pytest `-m` expression so `--red` never deselects slow-marked invariant tests."""
+    s = (expr or "").strip()
+    while True:
+        ns = re.sub(r"(?i)^\s*not\s+slow\s+and\s+|\s+and\s+not\s+slow\b", "", s).strip()
+        if ns == s:
+            break
+        s = ns
+    if re.fullmatch(r"(?i)\(?\s*not\s+slow\s*\)?", s):
+        return ""
+    return s
+
+
 def invariants_red_cmd(root, tid, gate_cmd):
     """Return a targeted test command for `gate.sh --red <ID>` so fail-first runs execute only the task's invariant test(s)
     (seconds instead of the entire gate suite), after the segments of gate.cmd that prepare them (code generation, a build).
@@ -6242,6 +6825,19 @@ def invariants_red_cmd(root, tid, gate_cmd):
     # word or a command is never put on it: the whole gate command runs instead.
     if any(not re.fullmatch(r"[\w./@+\-\[\]() ]+", f) or f.startswith("-") for f in files) or any(not re.fullmatch(r"[A-Za-z_]\w*", fn) for fn in py_fns):
         return fallback, 0
+    red_cmd_cfg = str(factory_cfg(root).get("red_cmd") or "").strip()
+    if red_cmd_cfg:
+        segs = _split_and_segments(gate_cmd)
+        prep = red_prep(root, segs, None, files)
+        if prep is not None:
+            keep, pfiles = prep
+            f_args = " ".join(shlex.quote(f) for f in pfiles)
+            k_expr = " or ".join(py_fns)
+            if "{files}" in red_cmd_cfg:
+                rendered = red_cmd_cfg.replace("{files}", f_args).replace("{py_fns}", k_expr)
+            else:
+                rendered = f"{red_cmd_cfg} {f_args}"
+            return " && ".join(keep + [rendered]), 0
     if all(f.endswith(".py") for f in files) and py_fns:
         prefix, marker, segs = "pytest", "", _split_and_segments(gate_cmd)
         at = next((i for i, s in enumerate(segs) if (_runner_sig(s) or ("",))[0] == "pytest"), None)
@@ -6265,7 +6861,8 @@ def invariants_red_cmd(root, tid, gate_cmd):
                     prefix = " ".join(shlex.quote(x) if " " in x else x for x in toks[:p_end])
                 for k, t in enumerate(toks):
                     if t == "-m" and k + 1 < len(toks):
-                        marker = f' -m "{toks[k + 1]}"'
+                        cleaned_m = _strip_not_slow_marker(toks[k + 1])
+                        marker = f' -m "{cleaned_m}"' if cleaned_m else ""
                 break
         f_args = " ".join(shlex.quote(f) for f in files)
         k_expr = " or ".join(py_fns)
@@ -6274,7 +6871,7 @@ def invariants_red_cmd(root, tid, gate_cmd):
         segs = _split_and_segments(gate_cmd)
         for at, seg in enumerate(segs):
             sig = _runner_sig(seg)
-            if sig and sig[0] in ("vitest", "jest", "js-test"):
+            if sig and sig[0] in ("vitest", "jest", "js-test", "node-test"):
                 prep = red_prep(root, segs, at, files)
                 if prep is None:
                     break
@@ -6285,8 +6882,18 @@ def invariants_red_cmd(root, tid, gate_cmd):
                     break
                 f_args = " ".join(shlex.quote(r) for r in rels)
                 base = _strip_bail(seg)
-                sep = "" if (sig[0] in ("vitest", "jest") or " -- " in f" {base} ") else " --"
+                sep = "" if (sig[0] in ("vitest", "jest", "node-test") or " -- " in f" {base} ") else " --"
                 return " && ".join(keep + [f"{base}{sep} {f_args}"]), 0
+        # Wrapper gate.cmd fallback: auto-target `node --test` / `npx tsx --test` when invariant files import `node:test`
+        if all(re.search(r"""['"]node:test['"]""", read(root / f)) for f in files):
+            prep = red_prep(root, segs, None, files)
+            if prep is not None:
+                keep, pfiles = prep
+                f_args = " ".join(shlex.quote(f) for f in pfiles)
+                if all(f.endswith((".js", ".mjs", ".cjs")) for f in pfiles):
+                    return " && ".join(keep + [f"node --test {f_args}"]), 0
+                if (root / "package.json").is_file() and '"tsx"' in json.dumps(load_json(root / "package.json") or {}):
+                    return " && ".join(keep + [f"npx tsx --test {f_args}"]), 0
     return fallback, 0
 
 
@@ -6658,7 +7265,7 @@ def verify_cmd(root, name):
     exe = find_bash()
     if not exe:
         return "VERIFY=ERROR bash not found", 3
-    use_box = bool(cfg.get("box")) and (root / "scripts" / "box.sh").is_file() and cfg.get("verify_host") is not True
+    use_box = (effective_box_mode(cfg) in ("strict", "ship")) and (root / "scripts" / "box.sh").is_file() and cfg.get("verify_host") is not True
     rel = f".tasks/verify/{name}"
     env = dict(os.environ, FACTORY_VERIFY_NAME=name, FACTORY_VERIFY_DIR=rel)
     try:
@@ -7774,6 +8381,13 @@ def main(argv):
             msg, rc = dirs_unset(root, argv[2]) if len(argv) == 3 else ("DIRS=ERROR usage: python scripts/factory.py dirs unset <name>", 2)
         elif sub == "sync":
             msg, rc = dirs_sync(root)
+        elif sub == "copy-in":
+            ov = "--overwrite" in argv[2:]
+            pos = [a for a in argv[2:] if a != "--overwrite"]
+            if len(pos) in (2, 3):
+                msg, rc = dirs_copy_in(root, pos[0], pos[1], pos[2] if len(pos) == 3 else None, overwrite=ov)
+            else:
+                msg, rc = 'DIRS=ERROR usage: python scripts/factory.py dirs copy-in <name> <src> [<dest-rel>] [--overwrite]', 2
         elif sub == "--launch":
             msg, rc = dirs_launch(root, argv[2:])
             if msg is None:
@@ -7786,7 +8400,7 @@ def main(argv):
             msg, rc = dirs_show(root, sub)
         else:
             msg, rc = ("DIRS=ERROR usage: python scripts/factory.py dirs [--env | --args | --args0 | --launch [<claude args>...] | "
-                       "set <name> \"<path>\" | unset <name> | sync]"), 2
+                       "set <name> \"<path>\" | unset <name> | sync | copy-in <name> <src> [<dest-rel>] [--overwrite]]"), 2
     elif cmd == "probe-approve":
         msg, rc = probe_approve(root, argv[1] if len(argv) == 2 else "")
     elif cmd == "commit-protected":

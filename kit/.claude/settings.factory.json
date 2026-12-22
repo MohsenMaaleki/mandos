@@ -13,7 +13,7 @@
       "hooks": [{ "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/hook.sh\" permission_denied", "timeout": 20 }] }]
   },
   "permissions": {
-    "allow": ["WebSearch", "Bash(sleep *)", "Bash(echo TIMEOUT*)", "Bash(bash scripts/gate.sh *)",
+    "allow": ["WebSearch", "Edit(.tasks/**)", "Bash(sleep *)", "Bash(echo TIMEOUT*)", "Bash(bash scripts/gate.sh *)",
       "Bash(bash scripts/adb.sh device)", "Bash(bash scripts/adb.sh size)", "Bash(bash scripts/adb.sh ui)", "Bash(bash scripts/adb.sh shot *)",
       "Bash(bash scripts/adb.sh tap *)", "Bash(bash scripts/adb.sh tap-text *)", "Bash(bash scripts/adb.sh type *)", "Bash(bash scripts/adb.sh key *)",
       "Bash(bash scripts/adb.sh swipe *)", "Bash(bash scripts/adb.sh wait *)", "Bash(bash scripts/adb.sh launch)", "Bash(bash scripts/adb.sh restart)",
@@ -85,6 +85,7 @@
       "Bash(bash scripts/box.sh net *)", "Bash(bash scripts/box.sh shell*)", "Bash(bash scripts/box.sh install*)", "Bash(bash scripts/box.sh audit *)",
       "Bash(python scripts/factory.py dirs set *)", "Bash(python3 scripts/factory.py dirs set *)",
       "Bash(python scripts/factory.py dirs unset *)", "Bash(python3 scripts/factory.py dirs unset *)",
+      "Bash(python scripts/factory.py dirs copy-in *)", "Bash(python3 scripts/factory.py dirs copy-in *)",
       "Bash(bash scripts/device.sh raw *)", "Bash(bash scripts/device.sh --on * raw *)",
       "Bash(bash scripts/device.sh --on * raw)", "Bash(bash scripts/device.sh session*start*)",
       "Bash(bash scripts/device.sh --on * session*start*)",
@@ -94,7 +95,7 @@
       "Bash(py scripts/factory.py trust --accept*)", "Bash(py scripts/factory.py skills --accept*)",
       "Bash(py scripts/factory.py export *)", "Bash(py scripts/factory.py upgrade * --apply*)",
       "Bash(py scripts/factory.py commit-protected *)", "Bash(py scripts/factory.py probe-approve *)",
-      "Bash(py scripts/factory.py dirs set *)", "Bash(py scripts/factory.py dirs unset *)",
+      "Bash(py scripts/factory.py dirs set *)", "Bash(py scripts/factory.py dirs unset *)", "Bash(py scripts/factory.py dirs copy-in *)",
       "Bash(py scripts/factory.py branch *--force*)", "Bash(py scripts/factory.py review-pack *--force*)",
       "Bash(py scripts/factory.py adapter *--write*)",
       "Bash(bash scripts/adb.sh unlock --force*)" ],

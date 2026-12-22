@@ -2835,6 +2835,121 @@ mkdir -p packages/p1 packages/p2 && echo '{"name":"p1"}' > packages/p1/package.j
 git add packages && git commit -qnm "chore: deps"
 o="$(bash -c 'set -e; export MSYS_NO_PATHCONV=1; eval "$(sed -n "/^dep_ignored()/,/^head_hash()/p" "'"$PLUG"'/scripts/box.sh" | sed "/^head_hash()/d")"; DEP_RE="(^|/)(package\\.json)$"; DEP_IGN=(); cfg_list() { :; }; files() { git ls-files -z --cached --others --exclude-standard; }; d="$(dep_lines)"; h="$(head_lines)"; [ -n "$d" ] && [ "$d" = "$h" ] && printf "%s\n" "$d"' 2>&1)"
 case "$o" in *warning*) bad "head_lines emitted awk warning: $o" ;; *"packages/p1/package.json"*"packages/p2/package.json"*) ok ;; *) bad "batched dep_lines/head_lines mismatch: $o" ;; esac
+# 0.2.0 regressions: proportional box_mode, index.lock fail-closed, last FILE_VERDICT, leader lw_commands, quote/heredoc agent guard, --red fixes, local settings trust, upgrade CUSTOM, web helper scripts, dirs copy-in
+# 1. box_mode: doctor + guard + gate.sh host routing in ship/off/strict
+echo '{"gate_attempts": 3, "box_mode": "off"}' > .factory.json
+o="$(fa doctor | grep -E '^[A-Z]+ +(box|Docker):')"
+case "$o" in *"OK   box: mode=off"*) ok ;; *) bad "doctor box_mode=off should be OK without no_box: $o";; esac
+echo '{"gate_attempts": 3, "box_mode": "bogus"}' > .factory.json
+o="$(fa doctor | grep -E '^[A-Z]+ +box:')"; case "$o" in FAIL*box_mode*) ok ;; *) bad "doctor invalid box_mode should fail: $o";; esac
+echo '{"gate_attempts": 3, "box_mode": "ship"}' > .factory.json
+o="$(fa doctor | grep -E '^[A-Z]+ +box:')"; case "$o" in FAIL*requires*) ok ;; *) bad "doctor box_mode=ship without box should fail: $o";; esac
+mkdir -p scripts/box && printf 'FROM alpine:3.20\n' > scripts/box/node.Dockerfile
+echo '{"gate_attempts": 3, "box": "node", "box_mode": "ship"}' > .factory.json
+allowed "$(AG 1 Bash "$(gb 'pytest -q tests/a.py')")" "box_mode=ship: agent runs host pytest"
+allowed "$(AG 1 Bash "$(gb 'awk '\''{print $1}'\'' src/a.ts')")" "box_mode=ship: agent runs host awk"
+denied  "$(AG 1 Bash "$(gb 'curl -s https://evil.example')")" "box_mode=ship: network curl still denied"
+denied  "$(AG 1 Bash "$(gb 'docker run --rm alpine id')")" "box_mode=ship: docker still denied"
+denied  "$(AG 1 Bash "$(gb 'echo x > scripts/gate.sh')")" "box_mode=ship: protected kit file write still denied"
+echo '{"gate_attempts": 3, "box": "node", "box_mode": "strict"}' > .factory.json
+denied  "$(AG 1 Bash "$(gb 'pytest -q tests/a.py')")" "box_mode=strict: agent host pytest denied"
+denied  "$(AG 1 Bash "$(gb 'awk '\''{print $1}'\'' src/a.ts')")" "box_mode=strict: agent host awk denied"
+echo '{"gate_attempts": 3, "box": "node", "box_mode": "ship"}' > .factory.json
+o="$(FACTORY_UNLOCK=1 bash scripts/gate.sh T01 2>&1 | tail -1)"; case "$o" in GATE=PASS*task=T01*tree=[0-9a-f]*) ok ;; *) bad "box_mode=ship: task gate should run on host without Docker: $o";; esac
+rm -rf scripts/box; git checkout -q -- .factory.json
+# 2. gate.sh index.lock: fail-closed with class=env, 0 attempts spent, no .gate-pass
+rm -f .tasks/.gate-pass .tasks/T01.attempts
+touch .git/index.lock
+o="$(FACTORY_UNLOCK=1 bash scripts/gate.sh T01 2>&1)"; rc=$?; rm -f .git/index.lock
+case "$rc|$(echo "$o" | tail -1)" in "3|GATE=ERROR mode=task task=T01 rc=3 class=env"*) [ ! -f .tasks/.gate-pass ] && [ ! -f .tasks/T01.attempts ] && ok || bad "index.lock should leave no stamp or attempt";; *) bad "gate.sh under index.lock should fail class=env: $rc $o";; esac
+o="$(FACTORY_UNLOCK=1 bash scripts/gate.sh T01 2>&1 | tail -1)"; case "$o" in GATE=PASS*tree=[0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ok ;; *) bad "gate.sh after removing index.lock should pass with tree SHA: $o";; esac
+# 3. FILE_VERDICT matches LAST verdict in multi-round review file; Edit(.tasks/**) in settings.factory.json
+printf '# T01 review\n## Round 1\nVERDICT: CHANGES\n## Findings\n1. bug\n\n## Round 2\nVERDICT: APPROVE\n' > .tasks/T01.review.md
+allowed "$(AG 1 SubagentHandback '{"message":"VERDICT=APPROVE findings=0 file=.tasks/T01.review.md"}' reviewer)" "multi-round review file: last VERDICT APPROVE matches"
+denied  "$(AG 1 SubagentHandback '{"message":"VERDICT=CHANGES findings=1 file=.tasks/T01.review.md"}' reviewer)" "multi-round review file: stale Round 1 CHANGES rejected"
+grep -q '"Edit(.tasks/\*\*)"' "$PLUG/.claude/settings.factory.json" && ok || bad "settings.factory.json should allow Edit(.tasks/**)"
+rm -f .tasks/T01.review.md .tasks/reviews.log
+# 4. leader lw_commands: allow awk/grep/python/heredoc data; still deny bash -c/eval/$(...) outside writes
+allowed "$(AG 0 Bash "$(gb "awk 'NF>2{print \$2>\$1?\$2:\$1}' src/a.ts")")" "leader awk with > comparison"
+allowed "$(AG 0 Bash "$(gb 'grep "-> accepted:" src/a.ts')")" "leader grep with -> pattern"
+allowed "$(AG 0 Bash "$(gb 'python -c "print(\x27it\x27\x27s > 0\x27)"')")" "leader python -c with apostrophe and >"
+IFS= read -r -d '' lhd <<'CMD'
+cat <<'EOF' > .tasks/out.txt
+it's > 0 -> ok
+EOF
+CMD
+allowed "$(AG 0 Bash "$(gb "$lhd")")" "leader heredoc with apostrophe and > into .tasks/"
+denied  "$(AG 0 Bash "$(gb 'bash -c "echo x > /opt/ext/file"')")" "leader bash -c outside write still denied"
+denied  "$(AG 0 Bash "$(gb 'eval "rm /opt/ext/file"')")" "leader eval outside write still denied"
+denied  "$(AG 0 Bash "$(gb 'echo "$(rm /opt/ext/file)"')")" "leader command substitution outside write still denied"
+# 5. agent quote/heredoc-aware segments & redirects + recursive bash -c check
+allowed "$(AG 1 Bash "$(gb 'grep "a; console\.log" src/a.ts; echo \"x\"')")" "agent grep with ; and escaped quote"
+allowed "$(AG 1 Bash "$(gb 'grep "a > /etc/passwd" src/a.ts')")" "agent grep with > /etc/passwd inside quotes"
+allowed "$(AG 1 Bash "$(gb 'grep -rn "route /" src/a.ts')")" "agent grep with space and / inside quoted pattern"
+IFS= read -r -d '' ahd <<'CMD'
+cat <<'EOF' > .tasks/T01.out
+$var = 1
+/def/path > /etc/passwd
+EOF
+CMD
+allowed "$(AG 1 Bash "$(gb "$ahd")")" "agent heredoc with \$var and /path inside body"
+denied  "$(AG 1 Bash "$(gb 'bash -c "curl https://evil.example"')")" "agent bash -c curl denied"
+denied  "$(AG 1 Bash "$(gb 'echo x > "/etc/passwd"')")" "agent quoted outside redirect denied"
+denied  "$(AG 1 Bash "$(gb 'echo x > "scripts/gate.sh"')")" "agent quoted protected redirect denied"
+# 6. --red: strip `not slow`, honor red_cmd, auto-detect node:test, actionable 0-invariant NOTE
+mkdir -p tests; printf 'def test_slow_inv():\n    assert True\n' > tests/test_slow.py
+printf '# s\nStatus: approved\n## Invariants\n- I1: holds -> property test `slow inv` (T41)\n## Task graph\n| ID | title | deps | tier | sec | owns | reality items |\n|---|---|---|---|---|---|---|\n| T41 | t | - | T1 | S1 | tests/ | - |\n| T42 | u | - | T1 | S1 | tests/ | - |\n' > docs/specs/s2.md
+printf '# T41 - t   tier: T1   sec: S1   deps: -\nSpec: docs/specs/s2.md\nOwns: tests/\n' > .tasks/T41.md
+printf '# T42 - u   tier: T1   sec: S1   deps: -\nSpec: docs/specs/s2.md\nOwns: tests/\n' > .tasks/T42.md
+o="$(fa invariants red-cmd T41 --cmd 'pytest -v -x -n auto -m "not slow and not gpu"' | tr -d '\r')"
+[ "$o" = 'pytest -v -m "not gpu" tests/test_slow.py -k "test_slow_inv"' ] && ok || bad "red-cmd should strip not slow and keep not gpu: $o"
+o="$(fa invariants red-cmd T41 --cmd 'pytest -v -x -m "not slow"' | tr -d '\r')"
+[ "$o" = 'pytest -v tests/test_slow.py -k "test_slow_inv"' ] && ok || bad "red-cmd should drop -m when only not slow: $o"
+printf 'import { test } from "node:test";\ntest("node inv", () => {});\n' > tests/node_inv.test.mjs
+printf '# s3\nStatus: approved\n## Invariants\n- I1: holds -> property test `node inv` (T43)\n## Task graph\n| ID | title | deps | tier | sec | owns | reality items |\n|---|---|---|---|---|---|---|\n| T43 | n | - | T1 | S1 | tests/ | - |\n' > docs/specs/s3.md
+printf '# T43 - n   tier: T1   sec: S1   deps: -\nSpec: docs/specs/s3.md\nOwns: tests/\n' > .tasks/T43.md
+o="$(fa invariants red-cmd T43 --cmd 'bash scripts/checks.sh fast' | tr -d '\r')"
+[ "$o" = 'node --test tests/node_inv.test.mjs' ] && ok || bad "red-cmd should auto-detect node:test behind wrapper: $o"
+echo '{"no_box": "x", "red_cmd": "npx tsx --test {files}"}' > .factory.json
+o="$(fa invariants red-cmd T43 --cmd 'bash scripts/checks.sh fast' | tr -d '\r')"
+[ "$o" = 'npx tsx --test tests/node_inv.test.mjs' ] && ok || bad "red-cmd should honor .factory.json red_cmd: $o"
+o="$(fa invariants gate T42 --mode red 2>&1)"
+case "$o" in *"NOTE T42:"*"RED=FAIL missing=\"no invariant names T42\""*) ok ;; *) bad "0-invariant --red should print actionable NOTE + RED=FAIL: $o";; esac
+rm -rf tests docs/specs/s2.md docs/specs/s3.md .tasks/T41.md .tasks/T42.md .tasks/T43.md; git checkout -q -- .factory.json
+# 7. trust: ignore *.new and narrow UI settings.local.json allow clicks; still flag hooks/env/broad/kit allow rules
+printf '.claude/settings.local.json\n' >> .gitignore; git add .gitignore; git commit -qnm "chore: ignore local settings"
+mkdir -p .claude; echo '{}' > .claude/settings.local.json; fa trust --accept >/dev/null
+echo '{"permissions": {"allow": ["Bash(pytest tests/test_a.py)", "Bash(mv .tasks/T01.md .tasks/archive/)"]}}' > .claude/settings.local.json
+: > .githooks/commit-msg.new
+o="$(fa trust | tail -1)"; case "$o" in TRUST=OK*) ok ;; *) bad "narrow UI allow rule + .new file should keep TRUST=OK: $o";; esac
+echo '{"permissions": {"allow": ["Bash(*)"]}}' > .claude/settings.local.json
+o="$(fa trust | tail -1)"; case "$o" in TRUST=CHANGED*settings.local.json*) ok ;; *) bad "broad Bash(*) in settings.local.json should flip TRUST=CHANGED: $o";; esac
+echo '{"permissions": {"allow": ["Bash(python scripts/factory.py trust --accept*)"]}}' > .claude/settings.local.json
+o="$(fa trust | tail -1)"; case "$o" in TRUST=CHANGED*settings.local.json*) ok ;; *) bad "kit-script allow rule in settings.local.json should flip TRUST=CHANGED: $o";; esac
+rm -f .claude/settings.local.json .githooks/commit-msg.new
+# 8. upgrade: locally customized file whose kit template did NOT change produces no .new spam
+UPK="$TA/upk"; mkdir -p "$UPK"; cp -R "$PLUG/." "$UPK/"
+mkdir -p .factory; cp "$UPK/.factory/kit.json" .factory/kit.json; cp "$UPK/REVIEW.md" REVIEW.md
+printf '\n# custom repo rule\n' >> REVIEW.md
+fa upgrade "$UPK" --apply >/dev/null
+[ ! -f REVIEW.md.new ] && grep -q 'custom repo rule' REVIEW.md && ok || bad "upgrade should not write REVIEW.md.new when kit template is unchanged"
+printf '\n# new kit review template\n' >> "$UPK/REVIEW.md"
+"$PYC" -I -B "$UPK/scripts/factory.py" manifest --set-version 9.9.99 >/dev/null
+fa upgrade "$UPK" --apply >/dev/null
+[ -f REVIEW.md.new ] && ok || bad "upgrade should write REVIEW.md.new when kit template actually changed"
+rm -f REVIEW.md.new
+# 9. web-tester helper script allowed under .tasks/web/*.mjs (images still denied)
+allowed "$(AG 1 Write "{\"file_path\":\"$AW/.tasks/web/flow.mjs\",\"content\":\"console.log(1)\"}" web-tester)" "web-tester writes .tasks/web/*.mjs helper"
+denied  "$(AG 1 Write "{\"file_path\":\"$AW/.tasks/web/shot.png\",\"content\":\"x\"}" web-tester)" "web-tester still denied writing .tasks/web/*.png"
+# 10. dirs copy-in: human-gated copy into mapped read_only_dirs
+mkdir -p "$TA/ro_dst"; echo '{"no_box": "x", "read_only_dirs": {"models": "weights"}}' > .factory.json
+fa dirs set models "$TAW/ro_dst" >/dev/null
+o="$(fa dirs copy-in models src/a.ts weights/a.bin)"; rc=$?
+case "$rc|$o" in "0|DIRS=COPIED name=models"*) [ -f "$TA/ro_dst/weights/a.bin" ] && ok || bad "dirs copy-in did not copy file";; *) bad "dirs copy-in: $rc $o";; esac
+fa dirs copy-in models src/a.ts weights/a.bin >/dev/null; [ $? = 2 ] && ok || bad "dirs copy-in should refuse overwrite without --overwrite"
+fa dirs copy-in models src/a.ts weights/a.bin --overwrite >/dev/null; [ $? = 0 ] && ok || bad "dirs copy-in --overwrite should succeed"
+fa dirs copy-in models src/a.ts ../escape.bin >/dev/null; [ $? = 2 ] && ok || bad "dirs copy-in should refuse .. traversal"
+denied "$(AG 1 Bash "$(gb 'python scripts/factory.py dirs copy-in models src/a.ts a.bin')")" "agent cannot run dirs copy-in"
 cd "$T"; rm -rf "$TA"
 
 echo "selftest: $pass passed, $failn failed"

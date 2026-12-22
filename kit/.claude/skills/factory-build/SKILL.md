@@ -44,9 +44,11 @@ State: `python scripts/factory.py status`. Argument: `$ARGUMENTS`. If the target
   move something now, or "nothing to reply; waiting for ...".
 - **One session per feature**: after `ship`, rewrite STATE.md and tell the human to `/clear`.
 - Paths and one-liners in prompts, never pasted logs or diffs.
-- **Box** (`.factory.json` has `"box"`): the gate runs installs and tests inside it; you build the image once
-  (`bash scripts/box.sh build`) and own dependencies (`class=deps`). Agents may only run project code through
-  `scripts/gate.sh` and `scripts/box.sh run`; the hook refuses docker, network tools and the host toolchain.
+- **Box** (`.factory.json` `"box"` and `"box_mode"`): `"ship"` runs fast per-task/`--red` gates on the host and uses
+  Docker for `box.sh install`/`audit`/`probe` and `gate.sh --full`; `"strict"` (default when `"box"` is set without
+  `"box_mode"`) runs all gates and agent commands inside offline Docker; `"off"` runs host-only (no Docker required).
+  You build the image once (`bash scripts/box.sh build`) and own dependencies (`class=deps`). Reviewers and web/device
+  testers always run in the main checkout (never `isolation: worktree`).
 
 ## Per task (`next` = one, `all` = until nothing is ready, `<ID>` = that task)
 1. **Pick** the first ready task (`python scripts/factory.py next`). Rewrite `.tasks/STATE.md`. On the main line
@@ -209,6 +211,10 @@ and add it to the end-of-run question batch. Never re-spawn with the same prompt
      the acceptance list, `## What checks did NOT cover` (2-3 concrete bullets from the reviewer's `## Unchecked / Blind spots`
      plus any mocked/unrun boundaries), and `## Decisions & defaults` (combining `Decided for you` and any `ASSUMPTION:`
      lines from `.tasks/*.notes.md`). CI repeats the gate + SAST + merge-blocker check.
+     **Local-only / read-only remote (`"ship_mode": "local"`):** when `.factory.json` sets `"ship_mode": "local"` — or
+     when `origin` is missing or read-only (push rejected with 403 / permission denied) — skip `git push`, `gh pr create`,
+     and `gh pr checks`, write the full PR body above to `.tasks/<feature>.pr.md`, set spec header `Status: done, shipped <date> (local)`,
+     and report the branch name and `.tasks/<feature>.pr.md` cleanly.
    - **Watch CI**: wait for checks to register after push (poll `gh pr checks <number>` up to 3 times, 10 s apart, until at
      least one check appears), then run `gh pr checks <number> --watch --fail-fast` in the background. Treat
      `"no checks reported"` (or 0 checks after waiting) as **not green** — report it under "Waiting for you" (`CI did not start: no checks reported`).

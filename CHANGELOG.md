@@ -2,6 +2,23 @@
 
 All notable changes to **mandos** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.2.0 (2026-12-22)
+
+- **Proportional Docker execution modes (`"box_mode": "ship" | "strict" | "off"`):**
+  - Added `"box_mode"` in `.factory.json` so repos can match Docker overhead to their threat model: `"ship"` runs fast per-task/`--red` gates and local builder checks on the host while keeping Docker isolation for dependency installs/audits, live probes, and `gate.sh --full`; `"strict"` (default when `"box"` is set without `"box_mode"`) keeps full container lockdown; `"off"` is a first-class warning-free host-only mode (no `"no_box"` excuse required).
+  - Updated `scripts/gate.sh`, `scripts/factory.py` (`shell_check`, `doctor`, `verify`, `take`), and agent/leader prompts to honor `"box_mode"`; added safe non-executing POSIX utilities (`fold`, `expand`, `unexpand`, `fmt`, `strings`) to `BOX_HOST_OK`.
+- **Critical & high guard/gate reliability fixes:**
+  - **`gate.sh` & `.githooks/pre-commit` index-lock safety:** Retries transient `.git/index.lock` contention during `git add -A` and fails closed with `GATE=ERROR class=env` (0 attempts spent, no `.gate-pass` written) whenever staging fails or `git write-tree` does not return a 40-hex SHA — eliminating empty-tree false `GATE=PASS` stamps.
+  - **Multi-round review verdicts & worktree permissions:** `FILE_VERDICT` now matches the **last** `VERDICT:` line in a review file (`last_file_verdict`) so Round 2+ approvals are not shadowed by Round 1 `CHANGES`; added `Edit(.tasks/**)` to `settings.factory.json` `permissions.allow` (with existing `.gate-pass`/`.deps-ok`/`.approved` `deny` rules and fail-closed `guard` hook preserved) and skipped `.claude/worktrees` in `trust_files()`.
+  - **Leader shell-write guard (`lw_commands`):** Only recurses into command substitutions and shell-evaluator arguments (`bash -c`, `sh -c`, `eval`, `env -S`, `watch`, `parallel`) instead of re-parsing `awk`, `grep`, `python -c`, `node -e`, or heredoc data strings as shell redirects.
+  - **Quote- and heredoc-aware agent command parsing:** Replaced naive `SEG_SPLIT` and raw redirect regexes with POSIX quote/heredoc-aware `_shell_segments_tokens()` and `_unquoted_redirects()`, upgraded `mask_quotes()` to handle escaped quotes inside double quotes, and added recursive `shell_check()` inspection for `bash -c`/`sh -c`/`env -S`.
+  - **Smarter `gate.sh --red` targeting:** Strips `not slow` from pytest `-m` expressions so slow-marked invariants run during `--red`; adds `"red_cmd"` in `.factory.json` plus `node --test` / `tsx --test` recognition and `node:test` wrapper auto-detection; prints an actionable `NOTE` when `--red` is run on a task with no `## Invariants` or `Re-prove:` lines.
+- **Workflow & ergonomics fixes:**
+  - **No mid-build trust churn from UI clicks or `.new` backups:** `trust_files()` skips `*.new` template backups and hashes `.claude/settings.local.json` over a security-normalized projection (still flagging `hooks`, `env`, `mcpServers`, mode changes, or dangerous/kit-touching allow rules while ignoring narrow user-clicked UI allow rules and `dirs set` `Edit(//...)` denies).
+  - **Cleaner `upgrade --apply`:** Locally customized files whose kit template did not change since the installed manifest are kept without generating redundant `<file>.new` copies.
+  - **Web-tester helper scripts:** Allowed `.tasks/web/<name>.{mjs,js,py}` in `AGENT_FILE_RE` while keeping screenshot image writes blocked for file tools.
+  - **Local-only ship & `dirs copy-in`:** Documented `"ship_mode": "local"` (and read-only `origin` fallback writing `.tasks/<feature>.pr.md`), and added human-gated `python scripts/factory.py dirs copy-in <name> <src> [<dest>] [--overwrite]` (with `ask` rules in `settings.factory.json`) for placing assets into `read_only_dirs`.
+
 ## 0.1.3 (2026-12-17)
 
 - **Faster Docker box startup (`scripts/box.sh`, ~2.4x faster box overhead):**

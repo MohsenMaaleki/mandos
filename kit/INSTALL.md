@@ -28,18 +28,17 @@ package manifest's scripts to learn the lint, typecheck and test commands and th
 read `app.json` for `expo.android.package`.
 
 ## 3. Create `.factory.json` (before copying: the kit's tools need it to find the repo root)
-The box is part of the setup, not an extra: without `"box"`, project code runs on this machine as the user, and
-`doctor` reports FAIL. For a stack with no Dockerfile in `scripts/box/`, copy the closest one and adapt it. Only a
-repo that truly can't run in a container leaves it out, with `"no_box": "<the reason>"`, and that is the human's
-decision: ask.
+Choose `"box_mode"` to match the repo's threat model and speed budget:
+- `"ship"` (recommended for solo/trusted repos): fast per-task & `--red` gates run on the host; Docker isolates `box.sh install`, `audit`, `probe`, and `gate.sh --full`.
+- `"strict"` (default when `"box"` is set without `"box_mode"`): every task gate and agent project command runs inside offline Docker.
+- `"off"`: host-only mode with zero Docker overhead (git hooks, `Owns:`, signed stamps, and CI still enforce the rules; no `"no_box"` excuse needed).
 ```json
 { "gate_attempts": 3, "protected_paths": [], "question_timeout_min": 15, "worktree_copy": [],
   "android_package": "<expo.android.package, or omit>", "device_bundle": "metro", "metro_port": 8081,
-  "box": "node" }
+  "box": "node", "box_mode": "ship" }
 ```
-`box`: `node` for expo/node, `python` for python. Another stack: after step 4 (before step 7 locks `Edit`, or later via `.tasks/staged/scripts/box/<name>.Dockerfile` + `commit-protected --from .tasks/staged`), copy the closest Dockerfile in
-`scripts/box/` and adapt it. No Docker, or a repo that can't run in a container: the human decides, and on their yes
-`"no_box": "<the reason>"` replaces `box`. For repos that commit generated bundles (e.g. `static/`), add
+`box`: `node` for expo/node, `python` for python (omit `box` and set `"box_mode": "off"` if Docker is not used). Another stack: after step 4 (before step 7 locks `Edit`, or later via `.tasks/staged/scripts/box/<name>.Dockerfile` + `commit-protected --from .tasks/staged`), copy the closest Dockerfile in
+`scripts/box/` and adapt it. For repos that commit generated bundles (e.g. `static/`), add
 `"box_sync_out": ["<path>"]` in `.factory.json` so `box.sh run` syncs sanitized plain files back directly.
 
 ## 4. Copy the kit

@@ -35,7 +35,7 @@ hmac_hex() {  # hmac_hex <key>: RFC 2104 HMAC-SHA256 of stdin, the same value as
 if [ -f .tasks/.gate-pass ]; then
   read -r S_TREE S_ID S_MODE S_MAC S_REST < .tasks/.gate-pass || true
   K="$(tr -d '\r\n' < "${FACTORY_LOCK_DIR:-${HOME:-.}/.factory}/gate.key" 2>/dev/null)"
-  if [ -n "$K" ] && [ "${S_TREE:-}" = "$TREE" ] && [ ${#S_MAC} -eq 64 ] && [ -z "${S_REST:-}" ]; then
+  if [ -n "$K" ] && [[ "$TREE" =~ ^[0-9a-f]{40}$ ]] && [ "${S_TREE:-}" = "$TREE" ] && [ ${#S_MAC} -eq 64 ] && [ -z "${S_REST:-}" ]; then
     MAC="$(printf '%s %s %s' "$S_TREE" "$S_ID" "$S_MODE" | hmac_hex "$K")" && [ "$MAC" = "$S_MAC" ] && exit 0
   fi
 fi

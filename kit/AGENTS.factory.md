@@ -22,7 +22,7 @@ This repository uses the **mandos** build kit. Core guarantees live in `scripts/
   - State & planning: `python scripts/factory.py status | ready | next | lint <spec> | backlog | models | doctor`
   - Task verification: `bash scripts/gate.sh <ID>` (targeted fail-first invariants: `--red <ID>`; full deduplicated ship suite: `GATE_BASE=<sha> bash scripts/gate.sh --full <feature>`)
   - Scope & review validity: `python scripts/factory.py check-owns <ID>`, `review-pack <ID|feature> [--base <sha>]`, `review-status <ID|feature>`
-  - Isolated execution (when `"box"` is in `.factory.json`): `bash scripts/box.sh run "<cmd>"` (never run project toolchain on the host; `"box_sync_out"` syncs committed generated dirs back directly)
+  - Isolated execution (`.factory.json` `"box"` + `"box_mode": "ship" | "strict" | "off"`): in `"strict"` mode run project code via `bash scripts/box.sh run "<cmd>"`; in `"ship"` mode task gates run on the host and `--full`/deps/probes run in Docker; `"off"` runs host-only with git hooks + CI. `"box_sync_out"` syncs committed generated dirs back directly.
   - Rendered UI & E2E proof: `bash scripts/web.sh check|shot|audit` (localhost only), `bash scripts/device.sh`, `python scripts/factory.py verify <feature>`, `second-opinion <name>`
   - Protected commits & approvals: `python scripts/factory.py commit-protected "<msg>" [--from .tasks/staged] --files <files>`, `trust [--accept]`, `denials [--clear]`, `telemetry [--since base | --clear]`
   - Cross-harness session logging: `python scripts/factory.py log-session --role <role> --in <n> --out <n> [--task <ID>] [--model <m>] [--wall <sec>]` (feeds `factory.py report` and `cost-trend`)

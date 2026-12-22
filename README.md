@@ -7,7 +7,7 @@
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-0.1.3-0B63CE?style=flat-square" alt="Version 0.1.3" />
+    <img src="https://img.shields.io/badge/version-0.2.0-0B63CE?style=flat-square" alt="Version 0.2.0" />
     <img src="https://img.shields.io/badge/agents-Claude%20%C2%B7%20Codex%20%C2%B7%20Gemini%20%C2%B7%20Cursor-1E293B?style=flat-square" alt="Agents: Claude, Codex, Gemini, Cursor" />
     <img src="https://img.shields.io/badge/sandbox-Docker%20%2B%20Gitleaks%20%2B%20Semgrep-0F766E?style=flat-square" alt="Sandbox: Docker + Gitleaks + Semgrep" />
     <img src="https://img.shields.io/badge/license-MIT-334155?style=flat-square" alt="License: MIT" />
@@ -131,10 +131,13 @@ Cheapest and most deterministic checks run first — each layer catches what the
 
 ### Option B — Codex, Gemini CLI, Cursor, or any harness (core only)
 
-1. Create `.factory.json` in your target repo (set `"harness"` to `codex`, `gemini`, `cursor`, or `generic`, and `"box"` to `node` or `python` — or `"no_box": "<reason>"` if containers aren't possible):
+1. Create `.factory.json` in your target repo (set `"harness"` to `codex`, `gemini`, `cursor`, or `generic`, `"box"` to `node` or `python`, and `"box_mode"` to `"ship"`, `"strict"`, or `"off"`):
    ```json
-   { "harness": "codex", "box": "node", "models_preset": "balanced", "gate_attempts": 3 }
+   { "harness": "codex", "box": "node", "box_mode": "ship", "models_preset": "balanced", "gate_attempts": 3 }
    ```
+   - **`"box_mode": "ship"`** *(recommended)* — fast per-task & `--red` gates run on the host; Docker isolates `box.sh install`, `audit`, `probe`, and `gate.sh --full`.
+   - **`"box_mode": "strict"`** *(default when `"box"` is set)* — every task gate and agent project command runs inside offline Docker.
+   - **`"box_mode": "off"`** — host-only mode with zero Docker overhead; git hooks, `Owns:`, signed stamps, and CI still enforce the rules.
 2. Install the core, wire git hooks, and generate `AGENTS.md`:
    ```bash
    python "<path to mandos>/kit/scripts/factory.py" upgrade "<path to mandos>/kit" --core-only --apply

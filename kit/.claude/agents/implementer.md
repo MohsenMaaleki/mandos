@@ -46,22 +46,28 @@ You build one task. The leader gives you a path like `.tasks/<ID>.md`.
   (`fast-check`, `hypothesis`) or a seeded generator in the same test file: generate the inputs, assert the rule
   for all of them. "exhaustive test": loop over every case and assert how many cases the loop went through. The
   gate reads the test: one that only loops over values written in it fails with `class=invariant`.
-- Fail first: for `sec: S1|S2` tasks with invariants (or when `.factory.json` sets `"invariant_red": true`), an
-  invariant's test must be seen failing once. Write the test before the protection (or take the protection out for a
-  moment), run `bash scripts/gate.sh --red <ID>` until it says `GATE=RED`, then put the protection in and run the
-  normal gate. The red run uses no attempt. A `Re-prove:` line in the task file names older invariants to prove the
-  same way, because this task changes the code they protect.
+- Fail first: for `sec: S1|S2` tasks that have a `## Invariants` line naming `(<ID>)` or a `Re-prove:` line in
+  `.tasks/<ID>.md` (or when `.factory.json` sets `"invariant_red": true`), an invariant's test must be seen failing once.
+  Plain `Acceptance` or `Threat notes` unit tests do not use `--red` — run `bash scripts/gate.sh <ID>` directly. When
+  invariants apply: write the test before the protection (or take the protection out for a moment), run
+  `bash scripts/gate.sh --red <ID>` until it says `GATE=RED`, then put the protection in and run the normal gate.
+  The red run uses no attempt.
 - No escape hatches: no `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `as any`, `# noqa`, `# type: ignore`
   in source, and no `HACK`, `FIXME`, `XXX`, `WORKAROUND` or "temporary fix" comment (the gate fails with
   `class=escape` on both), and no comment that explains why a workaround is fine. Fix the
   cause. If the hatch is truly right (a library's wrong types), say so in the notes and return `GATE=NOT RUN`.
 - Worktree (task has a `Setup:` line): run Setup first, relative paths only (with a box, the gate installs; skip Setup).
-- Box (`.factory.json` has `"box"`): project code never runs on this machine. The gate runs tests inside the box
-  (`--red <ID>` targets only this task's invariant tests); for a quick single test or build use
-  `bash scripts/box.sh run "<cmd>"` from the repository root as its own Bash command with no leading `cd` on the line
-  (put any `cd` inside the quotes; offline; paths listed in `"box_sync_out"` sync back into the working tree
-  automatically without manual `.tasks/box-out/` copies). No `docker`, `curl`, `node`, `pnpm`, `python`... directly:
-  the hook refuses them. Dependencies are the leader's: a new package or a lockfile change goes in the notes, `GATE=NOT RUN`.
+- Box (`.factory.json` `"box"` and `"box_mode"`):
+  - In `"strict"` mode (`"box"` set, `"box_mode"` omitted or `"strict"`): project code never runs on this machine. The
+    gate runs tests inside the box (`--red <ID>` targets only this task's invariant tests); for a quick single test or
+    build use `bash scripts/box.sh run "<cmd>"` from the repository root as its own Bash command with no leading `cd`
+    on the line (put any `cd` inside the quotes; offline; `"box_sync_out"` paths sync back automatically). No `docker`,
+    `curl`, `node`, `pnpm`, `python`... directly: the hook refuses them.
+  - In `"ship"` mode (`"box_mode": "ship"`) or `"off"` (`"box_mode": "off"`): per-task `gate.sh <ID>`, `--red <ID>`,
+    and fast local checks (`pytest`, `pnpm test`, `tsc`, `eslint`, etc.) run directly on the host (Docker is reserved
+    for deps/probes and `gate.sh --full` in `"ship"` mode). Network tools (`curl` outside localhost), `docker`,
+    protected files, and writes outside the repo remain blocked.
+  - Dependencies are always the leader's: a new package or a lockfile change goes in the notes, `GATE=NOT RUN`.
 - Data outside the repo (`"read_only_dirs"` in .factory.json): read it from `$FACTORY_DIR_<NAME>` (never a path
   written out), never write there, and make a test that needs it skip with that reason when the variable is unset.
 - Name tests with the literal `it()`/`test()`/`def test_` title matching the task's `Acceptance -> check` targets
@@ -76,7 +82,8 @@ You build one task. The leader gives you a path like `.tasks/<ID>.md`.
 
 ## Verify
 Before spending a gate attempt (3 max), run fast checks (lint, typecheck, or targeted test) once directly — via
-`bash scripts/box.sh run "<cmd>"` when `"box"` is set — to catch style/lint/type errors cheaply.
+`bash scripts/box.sh run "<cmd>"` when `"box"` is in `"strict"` mode, or directly on the host in `"ship"`/`"off"` mode —
+to catch style/lint/type errors cheaply.
 Run `bash scripts/gate.sh <ID>`; on failure read only the printed tail. The gate allows 3 failed attempts per
 task (`class=budget` after that) and refuses trees that change leader-owned files (`class=protected`), add a
 scanner suppression (`class=suppression`) or add an escape hatch (`class=escape`: remove it, fix the cause, run

@@ -91,7 +91,19 @@ if [ "$MODE" = full ]; then
 fi
 DEPS_CMD="$(first_line scripts/gate.deps.cmd)"
 MODEL_CMD="$(first_line scripts/gate.model.cmd)"   # checks one TLA+ model; only used when a spec invariant names a model
-BOX="$(cfg box)"; { [ -n "$BOX" ] && [ -f scripts/box.sh ]; } || BOX=""
+RAW_BOX="$(cfg box)"; { [ -n "$RAW_BOX" ] && [ -f scripts/box.sh ]; } || RAW_BOX=""
+BOX_MODE="$(cfg box_mode | tr '[:upper:]' '[:lower:]')"
+case "$BOX_MODE" in
+  ""|strict|ship|off) ;;
+  *) echo "GATE=ERROR class=env invalid box_mode '$BOX_MODE' in .factory.json (choose ship, strict, or off)" >&2; exit 3 ;;
+esac
+if [ "$BOX_MODE" = off ]; then
+  RAW_BOX=""; BOX=""
+elif [ "$BOX_MODE" = ship ] && [ -n "$RAW_BOX" ]; then
+  if [ "$MODE" = full ]; then BOX="$RAW_BOX"; else BOX=""; fi
+else
+  BOX="$RAW_BOX"
+fi
 # Scanners that only read files run on this machine even with a box; everything else is project code and runs inside it.
 HOST_HEADS='gitleaks|semgrep|osv-scanner|trivy|grype|trufflehog'
 DEP_FILES_RE='(^|/)(package\.json|pnpm-lock\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|bun\.lockb?|requirements[^/]*\.txt|pyproject\.toml|poetry\.lock|uv\.lock|Pipfile(\.lock)?|Cargo\.(toml|lock)|go\.(mod|sum)|pubspec\.(yaml|lock)|Gemfile(\.lock)?|composer\.(json|lock)|[^/]+\.csproj|packages\.lock\.json|build\.gradle(\.kts)?|gradle\.lockfile|pom\.xml|\.npmrc|\.pnpmfile\.cjs|pnpm-workspace\.yaml|\.yarnrc(\.yml)?|bunfig\.toml|pip\.conf|setup\.(py|cfg))$'
@@ -190,37 +202,44 @@ if [ "$MODE" = check ]; then
   echo "check: host tools..."
   for seg in $(heads "$GATE_CMD" "$FULL_CMD" "$DEPS_CMD" "$MODEL_CMD"); do
     case "$seg" in \$*|'('|')'|'!'|''|true|false|test|echo|exit|cd|export|'['|'[[') continue ;; esac
-    if [ -n "$BOX" ] && ! printf '%s' "$seg" | grep -qE "^($HOST_HEADS)$"; then boxheads="$boxheads $seg"; continue; fi
+    if [ -n "$RAW_BOX" ] && ! printf '%s' "$seg" | grep -qE "^($HOST_HEADS)$"; then
+      boxheads="$boxheads $seg"
+      if [ "$BOX_MODE" != ship ]; then continue; fi
+    fi
     if command -v "$seg" >/dev/null 2>&1; then echo "ok      $seg"; else echo "MISSING $seg"; missing=1; fi
   done
-  if [ -n "$BOX" ]; then
-    echo "check: box ($BOX) tools:${boxheads:- (none)}"
-    CHECK_TMO="$(cfg check_timeout_sec)"; case "$CHECK_TMO" in ''|*[!0-9]*) CHECK_TMO=180;; esac
-    TIMEOUT_BIN=""   # a coreutils timeout (macOS: gtimeout from Homebrew), never Windows' own timeout.exe
-    for t in /usr/bin/timeout timeout gtimeout; do
-      command -v "$t" >/dev/null 2>&1 && case "$("$t" --version 2>/dev/null </dev/null)" in *GNU*|*uutils*) TIMEOUT_BIN="$t"; break;; esac
-    done
-    tmpb=".tasks/.check-box.$$"
-    if [ -n "$TIMEOUT_BIN" ]; then
-      # shellcheck disable=SC2086
-      "$TIMEOUT_BIN" --foreground "${CHECK_TMO}s" bash scripts/box.sh check $boxheads 2>&1 | tee "$tmpb"
-      brc=${PIPESTATUS[0]}
+  if [ -n "$RAW_BOX" ]; then
+    if [ "$BOX_MODE" = ship ] && ! docker version --format '{{.Server.Version}}' >/dev/null 2>&1; then
+      echo "WARN    Docker is not running: skipped box ($RAW_BOX) check for --full (host tools checked)"
     else
-      # shellcheck disable=SC2086
-      bash scripts/box.sh check $boxheads 2>&1 | tee "$tmpb"
-      brc=${PIPESTATUS[0]}
+      echo "check: box ($RAW_BOX) tools:${boxheads:- (none)}"
+      CHECK_TMO="$(cfg check_timeout_sec)"; case "$CHECK_TMO" in ''|*[!0-9]*) CHECK_TMO=180;; esac
+      TIMEOUT_BIN=""   # a coreutils timeout (macOS: gtimeout from Homebrew), never Windows' own timeout.exe
+      for t in /usr/bin/timeout timeout gtimeout; do
+        command -v "$t" >/dev/null 2>&1 && case "$("$t" --version 2>/dev/null </dev/null)" in *GNU*|*uutils*) TIMEOUT_BIN="$t"; break;; esac
+      done
+      tmpb=".tasks/.check-box.$$"
+      if [ -n "$TIMEOUT_BIN" ]; then
+        # shellcheck disable=SC2086
+        "$TIMEOUT_BIN" --foreground "${CHECK_TMO}s" bash scripts/box.sh check $boxheads 2>&1 | tee "$tmpb"
+        brc=${PIPESTATUS[0]}
+      else
+        # shellcheck disable=SC2086
+        bash scripts/box.sh check $boxheads 2>&1 | tee "$tmpb"
+        brc=${PIPESTATUS[0]}
+      fi
+      if [ "$brc" -eq 124 ]; then echo "BOX=TIMEOUT gate --check timed out after ${CHECK_TMO}s (waiting on box.sh check)"; missing=1; fi
+      grep -qE '^(MISSING|BOX=(ERROR|TIMEOUT))' "$tmpb" && missing=1
+      # any other way box.sh check can end badly (killed for memory, a permission error, a crash before its last line) is not "ok" either
+      if [ "$brc" -ne 0 ] && [ $missing -eq 0 ]; then echo "BOX=ERROR box.sh check ended with status $brc and no MISSING line (see its output above)"; missing=1; fi
+      rm -f "$tmpb"
     fi
-    if [ "$brc" -eq 124 ]; then echo "BOX=TIMEOUT gate --check timed out after ${CHECK_TMO}s (waiting on box.sh check)"; missing=1; fi
-    grep -qE '^(MISSING|BOX=(ERROR|TIMEOUT))' "$tmpb" && missing=1
-    # any other way box.sh check can end badly (killed for memory, a permission error, a crash before its last line) is not "ok" either
-    if [ "$brc" -ne 0 ] && [ $missing -eq 0 ]; then echo "BOX=ERROR box.sh check ended with status $brc and no MISSING line (see its output above)"; missing=1; fi
-    rm -f "$tmpb"
   fi
   [ -n "$DEPS_CMD" ] || echo "WARN    scripts/gate.deps.cmd is empty: no dependency check"
   git check-ignore -q .tasks/.probe || { echo "MISSING .tasks/ must be ignored by git"; missing=1; }
   hp="$(git config core.hooksPath 2>/dev/null)"
   [ "$hp" = ".githooks" ] || { [ -n "$hp" ] && [ -d "$hp" ] && [ "$(cd "$hp" && pwd -P)" = "$(cd .githooks 2>/dev/null && pwd -P)" ]; } || [ -d .husky ] || echo "WARN    core.hooksPath is not .githooks (ok if husky forwards to .githooks/)"
-  [ $missing -eq 0 ] && { echo "GATE=CHECK ok${BOX:+ box=$BOX}"; exit 0; }
+  [ $missing -eq 0 ] && { echo "GATE=CHECK ok${RAW_BOX:+ box=$RAW_BOX}${BOX_MODE:+ box_mode=$BOX_MODE}"; exit 0; }
   echo "GATE=CHECK missing tools (see MISSING lines)"; exit 3
 fi
 
@@ -327,8 +346,17 @@ if [ "${FACTORY_UNLOCK:-0}" != "1" ] && { [ -f scripts/factory.py ] || [ -f .fac
   export FACTORY_TRUST_OK="$ROOT"   # box.sh, started by this run for this checkout, does not ask again
 fi
 
-git add -A                      # stage the builder's work; .tasks/ is ignored
-TREE="$(git write-tree)"
+GIT_DIR_PATH="$(git rev-parse --git-dir 2>/dev/null)" || GIT_DIR_PATH=".git"
+stage_ok=0
+for _try in 1 2 3 4 5 6; do
+  if [ ! -e "$GIT_DIR_PATH/index.lock" ] && git add -A 2>/dev/null; then
+    stage_ok=1; break
+  fi
+  sleep 0.4
+done
+[ $stage_ok -eq 1 ] || fail "GATE=ERROR mode=$MODE task=$ID rc=3 class=env git add -A failed (index locked at $GIT_DIR_PATH/index.lock?); wait or remove stale lock log=$LOG"
+TREE="$(git write-tree 2>/dev/null)"
+[[ "$TREE" =~ ^[0-9a-f]{40}$ ]] || fail "GATE=ERROR mode=$MODE task=$ID rc=3 class=env git write-tree failed (got '${TREE:-empty}') log=$LOG"
 export BOX_TREE="$TREE"         # box.sh runs on this tree (plus box_copy_in), so what is tested is what gets stamped
 DUP_TREE=false
 if [ -f .tasks/.gate-pass ]; then
