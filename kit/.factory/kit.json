@@ -117,10 +117,10 @@
   "scripts/gate.deps.cmd": "ccb4c1df133580cd9fdc58a12e48031fbad3126415ad6af9b990ecbb6b3b1b20",
   "scripts/gate.full.cmd": "0e3639298de8f4420eb00209d4d66c593cbc1b1f150edbda0ec2df5a7b74dc6a",
   "scripts/gate.model.cmd": "e266746067dec348f97724ffc8b1a8a1c1cae93f88518ece7fa9d1f7673edf06",
-  "scripts/gate.sh": "ea5534ad8fd6684d0a116b8fa6e3eaeded179a515c92ffa64520aac34d3cf00d",
+  "scripts/gate.sh": "c85781198fc4da276844f8d5803094d07884a2cc708b1351928a605bfe902d68",
   "scripts/hook.sh": "1bd8d4ed0292c7c7955a9b46113de299449f2a99221ea69b93f25488d1436707",
   "scripts/launch-leader.sh": "cd9d013040b7ba420dd2d80b294a8464f947e2c12ddb9a1a95c0f60ef9bbecd5",
-  "scripts/selftest.sh": "2477cdf1dc4b0169c1dacf2ff1c73788bf6e1ee552ab7d83180c9961f5db84ff",
+  "scripts/selftest.sh": "6d0f10743aaebaca14b6bd1c755cd7e8006cc7cadfc4cd99be2a1947d0e1aa35",
   "scripts/verify.cmd": "fadf4ee3006d9e1fe203925a076db82e603d48a77162796698f2299e21beb31b",
   "scripts/web.sh": "ce820bfab89c194f88fd5fcbefc93bddecefa20347d87dabae6207ec36f017ee"
  },

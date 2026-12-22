@@ -346,15 +346,14 @@ if [ "${FACTORY_UNLOCK:-0}" != "1" ] && { [ -f scripts/factory.py ] || [ -f .fac
   export FACTORY_TRUST_OK="$ROOT"   # box.sh, started by this run for this checkout, does not ask again
 fi
 
-GIT_DIR_PATH="$(git rev-parse --git-dir 2>/dev/null)" || GIT_DIR_PATH=".git"
 stage_ok=0
 for _try in 1 2 3 4 5 6; do
-  if [ ! -e "$GIT_DIR_PATH/index.lock" ] && git add -A 2>/dev/null; then
+  if git add -A 2>/dev/null; then
     stage_ok=1; break
   fi
   sleep 0.4
 done
-[ $stage_ok -eq 1 ] || fail "GATE=ERROR mode=$MODE task=$ID rc=3 class=env git add -A failed (index locked at $GIT_DIR_PATH/index.lock?); wait or remove stale lock log=$LOG"
+[ $stage_ok -eq 1 ] || fail "GATE=ERROR mode=$MODE task=$ID rc=3 class=env git add -A failed (git index locked?); wait or remove stale index.lock log=$LOG"
 TREE="$(git write-tree 2>/dev/null)"
 [[ "$TREE" =~ ^[0-9a-f]{40}$ ]] || fail "GATE=ERROR mode=$MODE task=$ID rc=3 class=env git write-tree failed (got '${TREE:-empty}') log=$LOG"
 export BOX_TREE="$TREE"         # box.sh runs on this tree (plus box_copy_in), so what is tested is what gets stamped

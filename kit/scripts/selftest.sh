@@ -2863,6 +2863,8 @@ touch .git/index.lock
 o="$(FACTORY_UNLOCK=1 bash scripts/gate.sh T01 2>&1)"; rc=$?; rm -f .git/index.lock
 case "$rc|$(echo "$o" | tail -1)" in "3|GATE=ERROR mode=task task=T01 rc=3 class=env"*) [ ! -f .tasks/.gate-pass ] && [ ! -f .tasks/T01.attempts ] && ok || bad "index.lock should leave no stamp or attempt";; *) bad "gate.sh under index.lock should fail class=env: $rc $o";; esac
 o="$(FACTORY_UNLOCK=1 bash scripts/gate.sh T01 2>&1 | tail -1)"; case "$o" in GATE=PASS*tree=[0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ok ;; *) bad "gate.sh after removing index.lock should pass with tree SHA: $o";; esac
+rm -f .tasks/.gate-pass; echo 22 > src/a.ts
+FACTORY_UNLOCK=1 git commit -qam "chore: commit-a via pre-commit hook" >/dev/null 2>&1 && ok || bad "git commit -a should succeed through pre-commit gate"
 # 3. FILE_VERDICT matches LAST verdict in multi-round review file; Edit(.tasks/**) in settings.factory.json
 printf '# T01 review\n## Round 1\nVERDICT: CHANGES\n## Findings\n1. bug\n\n## Round 2\nVERDICT: APPROVE\n' > .tasks/T01.review.md
 allowed "$(AG 1 SubagentHandback '{"message":"VERDICT=APPROVE findings=0 file=.tasks/T01.review.md"}' reviewer)" "multi-round review file: last VERDICT APPROVE matches"
