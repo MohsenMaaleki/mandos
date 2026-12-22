@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="290" viewBox="0 0 840 290" role="img" aria-label="Animated Mandos terminal session: spec, build, catching @ts-ignore at the gate, passing with HMAC stamp, and opening a verified PR">
+  <style>
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 13px; }
+    .ui { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 12px; }
+    .l1 { opacity: 0; animation: show 10s infinite; animation-delay: 0.2s; }
+    .l2 { opacity: 0; animation: show 10s infinite; animation-delay: 1.3s; }
+    .l3 { opacity: 0; animation: show 10s infinite; animation-delay: 2.5s; }
+    .l4 { opacity: 0; animation: show-err 10s infinite; animation-delay: 3.7s; }
+    .l5 { opacity: 0; animation: show 10s infinite; animation-delay: 5.3s; }
+    .l6 { opacity: 0; animation: show 10s infinite; animation-delay: 6.6s; }
+    .l7 { opacity: 0; animation: show 10s infinite; animation-delay: 7.7s; }
+    .cur { animation: blink 1s step-end infinite; }
+    @keyframes show {
+      0% { opacity: 0; transform: translateY(4px); }
+      5%, 92% { opacity: 1; transform: translateY(0); }
+      97%, 100% { opacity: 0; transform: translateY(0); }
+    }
+    @keyframes show-err {
+      0% { opacity: 0; transform: translateX(-4px); }
+      4% { opacity: 1; transform: translateX(3px); }
+      7% { opacity: 1; transform: translateX(-2px); }
+      10%, 92% { opacity: 1; transform: translateX(0); }
+      97%, 100% { opacity: 0; }
+    }
+    @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+  </style>
+
+  <!-- Window Shell -->
+  <rect x="1" y="1" width="838" height="288" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5" />
+  <path d="M1 13 Q1 1 13 1 L827 1 Q839 1 839 13 L839 38 L1 38 Z" fill="#F1F5F9" />
+  <line x1="1" y1="38" x2="839" y2="38" stroke="#E2E8F0" stroke-width="1" />
+  <circle cx="22" cy="19" r="5.5" fill="#F87171" />
+  <circle cx="40" cy="19" r="5.5" fill="#FBBF24" />
+  <circle cx="58" cy="19" r="5.5" fill="#34D399" />
+  <text x="420" y="23" text-anchor="middle" fill="#475569" font-weight="600" class="ui">mandos — ~/my-app (Claude Code · Codex · Gemini CLI · Cursor)</text>
+
+  <!-- Line 1 -->
+  <g class="l1">
+    <text x="24" y="68" fill="#0B63CE" font-weight="700" class="mono">$</text>
+    <text x="40" y="68" fill="#0F172A" font-weight="700" class="mono">/factory-spec checkout</text>
+  </g>
+
+  <!-- Line 2 -->
+  <g class="l2">
+    <text x="24" y="96" fill="#0F766E" font-weight="700" class="mono">✓</text>
+    <text x="40" y="96" fill="#334155" class="mono">Spec + task graph written (T01 API, T02 UI) · questions asked in 1 batch</text>
+  </g>
+
+  <!-- Line 3 -->
+  <g class="l3">
+    <text x="24" y="126" fill="#0B63CE" font-weight="700" class="mono">$</text>
+    <text x="40" y="126" fill="#0F172A" font-weight="700" class="mono">go</text>
+    <text x="68" y="126" fill="#64748B" class="mono"># fresh builder starts T01 inside Owns: src/pay.ts</text>
+  </g>
+
+  <!-- Line 4 (Blocked) -->
+  <g class="l4">
+    <rect x="20" y="142" width="800" height="28" rx="6" fill="#FEF2F2" stroke="#FECACA" />
+    <text x="30" y="160" fill="#DC2626" font-weight="700" class="mono">✗ GATE=FAIL</text>
+    <text x="132" y="160" fill="#991B1B" class="mono">class=escape — @ts-ignore added in src/pay.ts (auto-fixing root cause...)</text>
+  </g>
+
+  <!-- Line 5 (Passed) -->
+  <g class="l5">
+    <rect x="20" y="178" width="800" height="28" rx="6" fill="#ECFDF5" stroke="#A7F3D0" />
+    <text x="30" y="196" fill="#059669" font-weight="700" class="mono">✓ GATE=PASS</text>
+    <text x="132" y="196" fill="#065F46" class="mono">task=T01  tests=48/48  gitleaks=0  stamp=8f3c..d2a1  (9s)</text>
+  </g>
+
+  <!-- Line 6 -->
+  <g class="l6">
+    <text x="24" y="232" fill="#0F766E" font-weight="700" class="mono">✓</text>
+    <text x="40" y="232" fill="#334155" class="mono">Committed feat(checkout): T01 · Fresh reviewer APPROVED · Web UI shots checked</text>
+  </g>
+
+  <!-- Line 7 (Final Badge) -->
+  <g class="l7">
+    <rect x="24" y="246" width="376" height="26" rx="13" fill="#EFF6FF" stroke="#BFDBFE" />
+    <!-- Vector PR Icon -->
+    <circle cx="40" cy="255" r="2.5" fill="none" stroke="#1D4ED8" stroke-width="1.6" />
+    <circle cx="40" cy="264" r="2.5" fill="none" stroke="#1D4ED8" stroke-width="1.6" />
+    <line x1="40" y1="257.5" x2="40" y2="261.5" stroke="#1D4ED8" stroke-width="1.6" />
+    <circle cx="48" cy="264" r="2.5" fill="none" stroke="#1D4ED8" stroke-width="1.6" />
+    <path d="M48 261.5 L48 257 C48 255.5 46.8 255 45 255 L43.5 255" fill="none" stroke="#1D4ED8" stroke-width="1.6" />
+    <text x="58" y="263" fill="#1D4ED8" font-weight="600" class="ui">PR #18 opened with full proof &amp; blind-spot summary</text>
+    <rect x="410" y="252" width="8" height="14" rx="1.5" fill="#0B63CE" class="cur" />
+  </g>
+</svg>

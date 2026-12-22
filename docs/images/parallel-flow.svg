@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="275" viewBox="0 0 840 275" role="img" aria-label="Mandos parallel factory flow: Spec and Q&amp;A splits into parallel git worktree builders, converges into fresh-context review, and ships a proven PR">
+  <style>
+    .ui { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .pipe { fill: none; stroke: #CBD5E1; stroke-width: 2; stroke-linejoin: round; }
+    .pulse { fill: none; stroke: #0B63CE; stroke-width: 3; stroke-linejoin: round; stroke-dasharray: 10 18; animation: run 1.4s linear infinite; }
+    .s1 { animation: hi 8s infinite; animation-delay: 0s; }
+    .s2 { animation: hi 8s infinite; animation-delay: 2s; }
+    .s3 { animation: hi 8s infinite; animation-delay: 4s; }
+    .s4 { animation: hi 8s infinite; animation-delay: 6s; }
+    @keyframes run { to { stroke-dashoffset: -28; } }
+    @keyframes hi {
+      0%, 24% { stroke: #0B63CE; stroke-width: 2.4; }
+      28%, 100% { stroke: #CBD5E1; stroke-width: 1.5; }
+    }
+  </style>
+
+  <rect x="1" y="1" width="838" height="273" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5" />
+
+  <!-- Base Connector Paths -->
+  <path d="M174 138 L220 138 L250 78 L270 78" class="pipe" />
+  <path d="M174 138 L220 138 L250 198 L270 198" class="pipe" />
+  <path d="M442 78 L466 78 L494 138 L514 138" class="pipe" />
+  <path d="M442 198 L466 198 L494 138 L514 138" class="pipe" />
+  <path d="M668 138 L698 138" class="pipe" />
+
+  <!-- Animated Flowing Pulses -->
+  <path d="M174 138 L220 138 L250 78 L270 78" class="pulse" />
+  <path d="M174 138 L220 138 L250 198 L270 198" class="pulse" />
+  <path d="M442 78 L466 78 L494 138 L514 138" class="pulse" />
+  <path d="M442 198 L466 198 L494 138 L514 138" class="pulse" />
+  <path d="M668 138 L698 138" class="pulse" />
+
+  <!-- Stage 1: Plan -->
+  <rect x="22" y="78" width="152" height="120" rx="12" fill="#FFFFFF" class="s1" />
+  <text x="98" y="106" text-anchor="middle" fill="#0B63CE" font-size="11.5" font-weight="700" class="ui">1. PLAN</text>
+  <text x="98" y="130" text-anchor="middle" fill="#0F172A" font-size="14" font-weight="700" class="ui">Spec &amp; Q&amp;A</text>
+  <text x="98" y="152" text-anchor="middle" fill="#64748B" font-size="12" class="ui">Task graph +</text>
+  <text x="98" y="170" text-anchor="middle" fill="#64748B" font-size="12" class="ui">1 batch of questions</text>
+
+  <!-- Stage 2A: Worktree 1 -->
+  <rect x="270" y="34" width="172" height="88" rx="12" fill="#FFFFFF" class="s2" />
+  <text x="356" y="58" text-anchor="middle" fill="#0F766E" font-size="11.5" font-weight="700" class="ui">2A. WORKTREE 1</text>
+  <text x="356" y="80" text-anchor="middle" fill="#0F172A" font-size="13.5" font-weight="700" class="ui">Builder A (T01)</text>
+  <text x="356" y="102" text-anchor="middle" fill="#64748B" font-size="11.5" class="mono">Owns: api/ · gate.sh</text>
+
+  <!-- Stage 2B: Worktree 2 -->
+  <rect x="270" y="154" width="172" height="88" rx="12" fill="#FFFFFF" class="s2" />
+  <text x="356" y="178" text-anchor="middle" fill="#0F766E" font-size="11.5" font-weight="700" class="ui">2B. WORKTREE 2</text>
+  <text x="356" y="200" text-anchor="middle" fill="#0F172A" font-size="13.5" font-weight="700" class="ui">Builder B (T02)</text>
+  <text x="356" y="222" text-anchor="middle" fill="#64748B" font-size="11.5" class="mono">Owns: web/ · gate.sh</text>
+
+  <!-- Stage 3: Fresh Review -->
+  <rect x="514" y="66" width="154" height="144" rx="12" fill="#FFFFFF" class="s3" />
+  <text x="591" y="94" text-anchor="middle" fill="#7C3AED" font-size="11.5" font-weight="700" class="ui">3. VERIFY</text>
+  <text x="591" y="118" text-anchor="middle" fill="#0F172A" font-size="14" font-weight="700" class="ui">Fresh Review</text>
+  <text x="591" y="142" text-anchor="middle" fill="#64748B" font-size="12" class="ui">Separate context</text>
+  <text x="591" y="162" text-anchor="middle" fill="#64748B" font-size="12" class="ui">Full suite + Semgrep</text>
+  <text x="591" y="182" text-anchor="middle" fill="#64748B" font-size="12" class="ui">Web &amp; device shots</text>
+
+  <!-- Stage 4: Ship -->
+  <rect x="698" y="78" width="120" height="120" rx="12" fill="#FFFFFF" class="s4" />
+  <text x="758" y="106" text-anchor="middle" fill="#059669" font-size="11.5" font-weight="700" class="ui">4. SHIP</text>
+  <text x="758" y="130" text-anchor="middle" fill="#0F172A" font-size="14" font-weight="700" class="ui">Proven PR</text>
+  <rect x="716" y="148" width="84" height="26" rx="13" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.2" />
+  <text x="758" y="165" text-anchor="middle" fill="#047857" font-size="12" font-weight="700" class="ui">✓ CI Green</text>
+</svg>

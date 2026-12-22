@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="280" viewBox="0 0 840 280" role="img" aria-label="Mandos Gate Shield: sloppy shortcuts are blocked while clean tested diffs receive an HMAC-SHA256 stamp and reach a PR">
+  <style>
+    .ui { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .flow-dash { stroke-dasharray: 6 6; animation: dash 1.2s linear infinite; }
+    .red-pkt { animation: bounce-red 4.8s ease-in-out infinite; }
+    .red-flash { opacity: 0; animation: flash-red 4.8s ease-in-out infinite; }
+    .grn-pkt { animation: glide-grn 4.8s ease-in-out infinite; }
+    .stamp-pop { opacity: 0; animation: pop-stamp 4.8s ease-in-out infinite; }
+    .pr-glow { animation: glow-pr 4.8s ease-in-out infinite; }
+    @keyframes dash { to { stroke-dashoffset: -24; } }
+    @keyframes bounce-red {
+      0% { transform: translateX(0px); opacity: 0; }
+      10% { opacity: 1; }
+      42% { transform: translateX(126px); opacity: 1; }
+      54% { transform: translateX(78px); opacity: 1; }
+      68% { transform: translateX(60px); opacity: 0; }
+      100% { transform: translateX(0px); opacity: 0; }
+    }
+    @keyframes flash-red {
+      0%, 38% { opacity: 0; }
+      44%, 58% { opacity: 1; }
+      68%, 100% { opacity: 0; }
+    }
+    @keyframes glide-grn {
+      0%, 14% { transform: translateX(0px); opacity: 0; }
+      22% { opacity: 1; }
+      84% { transform: translateX(370px); opacity: 1; }
+      94%, 100% { transform: translateX(382px); opacity: 0; }
+    }
+    @keyframes pop-stamp {
+      0%, 49% { opacity: 0; }
+      56%, 84% { opacity: 1; }
+      92%, 100% { opacity: 0; }
+    }
+    @keyframes glow-pr {
+      0%, 76% { stroke: #CBD5E1; stroke-width: 1.5; }
+      84%, 94% { stroke: #10B981; stroke-width: 2.5; }
+      100% { stroke: #CBD5E1; stroke-width: 1.5; }
+    }
+  </style>
+
+  <rect x="1" y="1" width="838" height="278" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5" />
+
+  <!-- Left Card: AI Coding Agent -->
+  <rect x="24" y="38" width="174" height="204" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5" />
+  <text x="111" y="72" text-anchor="middle" fill="#0F172A" font-size="14" font-weight="700" class="ui">AI Coding Agent</text>
+  <text x="111" y="94" text-anchor="middle" fill="#64748B" font-size="12" class="ui">Claude Code · Codex</text>
+  <text x="111" y="112" text-anchor="middle" fill="#64748B" font-size="12" class="ui">Gemini CLI · Cursor</text>
+
+  <rect x="38" y="132" width="146" height="36" rx="8" fill="#FEF2F2" stroke="#FECACA" />
+  <text x="111" y="148" text-anchor="middle" fill="#B91C1C" font-size="11.5" font-weight="700" class="mono">@ts-ignore / secret</text>
+  <text x="111" y="162" text-anchor="middle" fill="#DC2626" font-size="11" class="ui">or out-of-scope edit</text>
+
+  <rect x="38" y="182" width="146" height="36" rx="8" fill="#ECFDF5" stroke="#A7F3D0" />
+  <text x="111" y="198" text-anchor="middle" fill="#047857" font-size="11.5" font-weight="700" class="mono">clean tested diff</text>
+  <text x="111" y="212" text-anchor="middle" fill="#059669" font-size="11" class="ui">inside task Owns:</text>
+
+  <!-- Connecting Tracks -->
+  <line x1="198" y1="98" x2="332" y2="98" stroke="#FCA5A5" stroke-width="2" stroke-dasharray="5 5" />
+  <line x1="198" y1="198" x2="640" y2="198" stroke="#6EE7B7" stroke-width="2.5" class="flow-dash" />
+
+  <!-- Center Card: Mandos Gate -->
+  <rect x="336" y="24" width="204" height="232" rx="14" fill="#FFFFFF" stroke="#0B63CE" stroke-width="2" />
+  <path d="M336 38 Q336 24 350 24 L526 24 Q540 24 540 38 L540 62 L336 62 Z" fill="#EFF6FF" />
+  <!-- Vector Shield Icon -->
+  <path d="M376 34 L385 37 L385 44 C385 49 381 52.5 376 54.5 C371 52.5 367 49 367 44 L367 37 Z" fill="#0B63CE" />
+  <path d="M372.5 44 L375 46.5 L380 41" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="448" y="48" text-anchor="middle" fill="#0B63CE" font-size="14" font-weight="700" class="ui">Mandos Gate</text>
+
+  <!-- Gate Checklist -->
+  <circle cx="356" cy="88" r="3.5" fill="#0B63CE" />
+  <text x="368" y="92" fill="#334155" font-size="12.5" class="ui">Task file scope (Owns:)</text>
+  <circle cx="356" cy="112" r="3.5" fill="#0B63CE" />
+  <text x="368" y="116" fill="#334155" font-size="12.5" class="ui">Lint, types &amp; tests</text>
+  <circle cx="356" cy="136" r="3.5" fill="#0B63CE" />
+  <text x="368" y="140" fill="#334155" font-size="12.5" class="ui">Gitleaks &amp; Semgrep</text>
+  <circle cx="356" cy="160" r="3.5" fill="#0B63CE" />
+  <text x="368" y="164" fill="#334155" font-size="12.5" class="ui">Zero escape hatches</text>
+
+  <!-- HMAC Stamp Badge -->
+  <rect x="352" y="182" width="172" height="32" rx="8" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.5" />
+  <text x="438" y="202" text-anchor="middle" fill="#047857" font-size="12" font-weight="700" class="mono">HMAC-SHA256 Stamp</text>
+  <text x="438" y="236" text-anchor="middle" fill="#64748B" font-size="11.5" class="mono">box_mode: ship · strict · off</text>
+
+  <!-- Right Card: Clean Commit & PR -->
+  <rect x="642" y="38" width="174" height="204" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5" class="pr-glow" />
+  <text x="729" y="72" text-anchor="middle" fill="#0F172A" font-size="14" font-weight="700" class="ui">Clean Commit &amp; PR</text>
+
+  <text x="662" y="102" fill="#059669" font-size="12.5" font-weight="600" class="ui">✓ pre-commit verified</text>
+  <text x="662" y="126" fill="#059669" font-size="12.5" font-weight="600" class="ui">✓ fresh review passed</text>
+  <text x="662" y="150" fill="#059669" font-size="12.5" font-weight="600" class="ui">✓ blind spots listed</text>
+
+  <rect x="662" y="176" width="134" height="36" rx="18" fill="#0F766E" />
+  <!-- Vector Check Circle -->
+  <circle cx="683" cy="194" r="7" fill="#FFFFFF" fill-opacity="0.2" />
+  <path d="M679.5 194 L682 196.5 L686.5 191.5" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="738" y="198" text-anchor="middle" fill="#FFFFFF" font-size="12.5" font-weight="700" class="ui">Ready to Merge</text>
+
+  <!-- Animated Red Packet (Blocked) -->
+  <g class="red-pkt">
+    <rect x="204" y="84" width="94" height="26" rx="13" fill="#EF4444" />
+    <text x="251" y="101" text-anchor="middle" fill="#FFFFFF" font-size="12" font-weight="700" class="mono">@ts-ignore</text>
+  </g>
+  <g class="red-flash">
+    <rect x="242" y="42" width="136" height="26" rx="13" fill="#FEE2E2" stroke="#EF4444" stroke-width="1.5" />
+    <text x="310" y="59" text-anchor="middle" fill="#B91C1C" font-size="12" font-weight="700" class="ui">✗ BLOCKED</text>
+  </g>
+
+  <!-- Animated Green Packet (Stamped & Shipped) -->
+  <g class="grn-pkt">
+    <circle cx="212" cy="198" r="11" fill="#10B981" />
+    <path d="M207.5 198 L210.8 201.3 L216.8 194.8" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  </g>
+  <g class="stamp-pop">
+    <rect x="548" y="156" width="84" height="24" rx="12" fill="#DCFCE7" stroke="#10B981" stroke-width="1.2" />
+    <text x="590" y="172" text-anchor="middle" fill="#047857" font-size="12" font-weight="700" class="ui">Stamped</text>
+  </g>
+</svg>
