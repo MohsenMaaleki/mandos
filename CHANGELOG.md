@@ -2,6 +2,20 @@
 
 All notable changes to **mandos** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.2.1 (2026-12-22)
+
+- **Consistent `"box_mode"` support across scripts & docs:**
+  - `scripts/launch-leader.sh` now honors `"box_mode"` when generating `.tasks/LAUNCH.md` for parallel feature worktrees: `"strict"` installs in the Docker box, `"ship"` installs both host dependencies and the Docker box, and `"off"` installs host dependencies only (even when `"box"` is also set).
+  - `scripts/web.sh` now restricts Node Playwright discovery to global `npm i -g playwright` only in `"strict"` box mode, matching `factory.py doctor` so `"ship"` and `"off"` repos can use `node_modules/playwright`.
+  - Aligned secondary docs and skills (`docs/guide.md`, `docs/harnesses.md`, `kit/INSTALL.md`, `factory-build`, `factory-fix`) with `"box_mode": "ship" | "strict" | "off"` and updated `SECURITY.md` to `latest 0.2.x`.
+- **CI & Python dependency hardening:**
+  - Replaced naive `.split("&&")` in `kit/.github/workflows/factory-gate.yml` (`Feature-end build`) with a quote-, escape-, and parenthesis-aware splitter so quoted `&&` expressions in `scripts/gate.full.cmd` are preserved when stripping `semgrep`.
+  - Added PEP 735 `[dependency-groups]` (`dev`) install support in `kit/.github/workflows/factory-gate.yml` and `kit/scripts/box.sh` for modern `pyproject.toml` repos.
+  - Updated pinned GitHub Actions (`actions/checkout` v7.0.1, `actions/setup-node` v7.2.0, `actions/setup-python` v7.1.0) to Node 24-native commit SHAs in `.github/workflows/ci.yml` and `kit/.github/workflows/factory-gate.yml`.
+- **`next-step` mod (`0.1.1`) & repo cleanup:**
+  - Fixed `stepsForState()` in `mods/next-step/hooks/register.tsx` to parse inline `STATE.md` headers (`Feature: <slug>   Spec: docs/specs/<slug>.md`) during `Phase: intake`.
+  - Removed unreferenced legacy raster diagrams (`docs/images/architecture.webp`, `docs/images/workflow-loop.webp`).
+
 ## 0.2.0 (2026-12-22)
 
 - **Proportional Docker execution modes (`"box_mode": "ship" | "strict" | "off"`):**

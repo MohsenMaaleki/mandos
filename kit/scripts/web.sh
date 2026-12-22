@@ -11,14 +11,14 @@
 # catches redirects and anything the route misses. Browser binary: Playwright's bundled Chromium first, then installed Chrome
 # or Edge automatically (override with WEB_BROWSER_CHANNEL or .factory.json "web_browser_channel": chrome|msedge|chromium|bundled).
 # Runner: Python `playwright` (host Python, never repo venv),
-# else Node `playwright` (global `npm i -g playwright` with a box, or repo node_modules without one). Exit: 0 pass, 1 fail, 2 usage, 3 error/missing.
+# else Node `playwright` (global `npm i -g playwright` in strict box mode, or repo node_modules in ship/off/unboxed mode). Exit: 0 pass, 1 fail, 2 usage, 3 error/missing.
 set -uo pipefail
 export MSYS_NO_PATHCONV=1
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"; cd "$ROOT" || exit 3
 OUT=".tasks/web"
 die() { echo "WEB=ERROR $1" >&2; exit 3; }
 usage() { sed -n '2,8p' "$0" >&2; exit 2; }
-HINT="pip install playwright && python -m playwright install chromium  (or install Chrome/Edge; Node: npm i -D playwright && npx playwright install chromium; with a box: npm i -g playwright)"
+HINT="pip install playwright && python -m playwright install chromium  (or install Chrome/Edge; Node: npm i -D playwright && npx playwright install chromium; in strict box mode: npm i -g playwright)"
 browser_channel() {
   local ch="${WEB_BROWSER_CHANNEL:-}"
   if [ -z "$ch" ] && [ -f .factory.json ]; then
@@ -47,14 +47,19 @@ safe_out() {
 vp_ok() { printf '%s' "$1" | grep -Eq '^[0-9]{2,4}x[0-9]{2,4}$' || die "bad viewport '$1' (WxH, e.g. 1440x900)"; }
 
 # Only code that agents can't write runs here: the host's Python (-I: no repo folder on sys.path, no PYTHON* variables;
-# never the repo's virtualenv), and Node's Playwright from the repo's node_modules only without a box (with a box, project
-# code never runs on this machine, so only a global `npm i -g playwright` counts).
+# never the repo's virtualenv), and Node's Playwright from the repo's node_modules outside strict box mode (in strict
+# box mode, project code never runs on this machine, so only a global `npm i -g playwright` counts).
 PY=""; PWMOD=""
 find_runner() {
-  local c g
+  local c g cfg bm boxed=0
   for c in python3 python py; do command -v "$c" >/dev/null 2>&1 && "$c" -I -c 'import playwright' >/dev/null 2>&1 && { PY="$c"; return; }; done
   command -v node >/dev/null 2>&1 || return
-  if tr '\r\n' '  ' 2>/dev/null < .factory.json | grep -Eq '"box"[[:space:]]*:[[:space:]]*(true|"[^"]|\{|\[)'; then
+  cfg="$(tr '\r\n' '  ' 2>/dev/null < .factory.json || true)"
+  bm="$(printf '%s' "$cfg" | grep -oE '"box_mode"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed -E 's/.*"([^"]*)"$/\1/' | tr '[:upper:]' '[:lower:]')"
+  if [ "$bm" != off ] && [ "$bm" != ship ] && printf '%s' "$cfg" | grep -Eq '"box"[[:space:]]*:[[:space:]]*(true|"[^"]|\{|\[)'; then
+    boxed=1
+  fi
+  if [ $boxed = 1 ]; then
     g="$(npm root -g 2>/dev/null | tr -d '\r')"; [ -n "$g" ] && [ -f "$g/playwright/package.json" ] && PWMOD="$g/playwright"
   else
     node -e "require.resolve('playwright')" >/dev/null 2>&1 && PWMOD=playwright

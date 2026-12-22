@@ -105,10 +105,10 @@ State: `python scripts/factory.py status`. Argument: `$ARGUMENTS`. If the target
    in docs/guardrails.md (`- <date> <bug class> -> <check> (<ID>)`) -> one re-check, diff-only, with the `recheck` model on
    the same reviewer type: "re-check <ID> since=<R1>". Still failing -> escalate to the human (`decisions add` / `findings add`);
    a security finding still open -> `python scripts/factory.py findings add "<sev> <file> - <what> | source: review | fix: <plan>"` (ship waits).
-6. **Commit.** With `"box"` in `.factory.json`, commit directly (`git add -A && git commit -m "type(scope): <ID> subject"`):
-   `.githooks/pre-commit` verifies the builder's signed `.gate-pass` stamp for the exact `git write-tree` in milliseconds
-   and re-runs `gate.sh` automatically only if the tree changed (e.g. after `take` or a leader edit). Under `"no_box"`,
-   run `bash scripts/gate.sh <ID>` yourself before committing. Update STATE.md. Next task.
+6. **Commit.** Commit directly (`git add -A && git commit -m "type(scope): <ID> subject"`) when the builder's signed `.gate-pass`
+   stamp covers the tree: `.githooks/pre-commit` verifies it for the exact `git write-tree` in milliseconds and re-runs `gate.sh`
+   automatically if the tree changed (e.g. after `take` or a leader edit; under `"box_mode": "ship"` / `"off"` or legacy `"no_box"`,
+   re-run `bash scripts/gate.sh <ID>` yourself before committing if you edited anything after the builder). Update STATE.md. Next task.
    The commit is refused when code changed after the task's review (`python scripts/factory.py review-status <ID>`
    says VOID): run the one re-check it names (unless capped), then commit. Docs may change after a review.
    `GATE=ERROR class=deps`: a dependency install or audit failed, or a manifest, lockfile or package-manager config

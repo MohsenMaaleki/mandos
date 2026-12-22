@@ -2952,6 +2952,46 @@ fa dirs copy-in models src/a.ts weights/a.bin >/dev/null; [ $? = 2 ] && ok || ba
 fa dirs copy-in models src/a.ts weights/a.bin --overwrite >/dev/null; [ $? = 0 ] && ok || bad "dirs copy-in --overwrite should succeed"
 fa dirs copy-in models src/a.ts ../escape.bin >/dev/null; [ $? = 2 ] && ok || bad "dirs copy-in should refuse .. traversal"
 denied "$(AG 1 Bash "$(gb 'python scripts/factory.py dirs copy-in models src/a.ts a.bin')")" "agent cannot run dirs copy-in"
+# 0.2.1 regressions: launch-leader.sh & web.sh box_mode, CI quoted && stripping, box.sh PEP 735 install_cmd
+# 1. launch-leader.sh honors box_mode (ship -> host + box; off -> host only)
+mkdir -p "$TA/bm/scripts" "$TA/bm/docs/specs" && cd "$TA/bm" && git init -q && git config user.email t@example.com && git config user.name t
+cp "$PLUG/scripts/launch-leader.sh" scripts/ && : > pnpm-lock.yaml && printf '# g\n' > docs/specs/g.md
+echo '{"box": "node", "box_mode": "ship"}' > .factory.json && git add -A && git commit -qnm "chore: init" && git switch -qc feat/one
+FACTORY_NO_WINDOW=1 bash scripts/launch-leader.sh g >/dev/null 2>&1
+l1="$(grep -m1 '^1\.' "$TA/bm-g/.tasks/LAUNCH.md" 2>/dev/null)"
+case "$l1" in *"pnpm install --frozen-lockfile --prefer-offline"*"&& bash scripts/box.sh install"*) ok ;; *) bad "launch-leader ship mode should install host + box: $l1";; esac
+git worktree remove --force "$TA/bm-g" 2>/dev/null; git branch -D feat/g >/dev/null 2>&1
+echo '{"box": "node", "box_mode": "off"}' > .factory.json && git add .factory.json && git commit -qnm "chore: off"
+FACTORY_NO_WINDOW=1 bash scripts/launch-leader.sh g >/dev/null 2>&1
+l1="$(grep -m1 '^1\.' "$TA/bm-g/.tasks/LAUNCH.md" 2>/dev/null)"
+case "$l1" in *"pnpm install --frozen-lockfile --prefer-offline"*) ! grep -q 'box.sh install' <<< "$l1" && ok || bad "launch-leader off mode should not call box.sh install: $l1";; *) bad "launch-leader off mode should install host deps: $l1";; esac
+git worktree remove --force "$TA/bm-g" 2>/dev/null
+# 2. web.sh find_runner honors box_mode (strict -> global only; ship/off -> node_modules allowed)
+mkdir -p "$TA/wb/bin" && fn find_runner "$PLUG/scripts/web.sh" > "$TA/wb/fr.sh"
+printf '#!/bin/sh\nexit 1\n' > "$TA/wb/bin/python3"; cp "$TA/wb/bin/python3" "$TA/wb/bin/python"; cp "$TA/wb/bin/python3" "$TA/wb/bin/py"
+printf '#!/bin/sh\nexit 0\n' > "$TA/wb/bin/node"; printf '#!/bin/sh\necho ""\n' > "$TA/wb/bin/npm"
+chmod +x "$TA/wb/bin/"*
+wfr() { ( cd "$TA/wb" && printf '%s\n' "$1" > .factory.json && PATH="$TA/wb/bin:$PATH" bash -c '. ./fr.sh; PY=""; PWMOD=""; find_runner; printf "%s" "$PWMOD"' ); }
+[ -z "$(wfr '{"box": "node"}')" ] && ok || bad "web.sh strict box mode should ignore repo node_modules"
+[ "$(wfr '{"box": "node", "box_mode": "ship"}')" = "playwright" ] && ok || bad "web.sh ship box_mode should allow repo node_modules"
+[ "$(wfr '{"box": "node", "box_mode": "off"}')" = "playwright" ] && ok || bad "web.sh off box_mode should allow repo node_modules"
+# 3. factory-gate.yml Feature-end build strips semgrep with quote-aware && splitting
+if "$PYC" -I -c "import yaml" 2>/dev/null && [ -f "$PLUG/.github/workflows/factory-gate.yml" ]; then
+  "$PYC" -I -B -c 'import sys, yaml; w = yaml.safe_load(open(sys.argv[1], encoding="utf-8")); print(next(s["run"] for j in w["jobs"].values() for s in j.get("steps", []) if str(s.get("name", "")).startswith("Feature-end build")))' "$PLUG/.github/workflows/factory-gate.yml" | tr -d '\r' > "$TA/full-step.sh"
+  mkdir -p "$TA/ci-bin" "$TA/ci-rt/gate"
+  printf '#!/bin/sh\nexec "%s" "$@"\n' "$PYC" > "$TA/ci-bin/python3"; chmod +x "$TA/ci-bin/python3"
+  printf 'SEMGREP_SEND_METRICS=off semgrep scan --error . && echo "a && b" && python3 -c "assert 1 and 1; print('\''QUOTED_AND_OK'\'')"\n' > "$TA/ci-rt/gate/gate.full.cmd"
+  o="$(cd "$TA/bm" && PATH="$TA/ci-bin:$PATH" RUNNER_TEMP="$TA/ci-rt" GATE_BASE=HEAD bash -eo pipefail "$TA/full-step.sh" 2>&1)"; rc=$?
+  case "$rc|$o" in "0|"*"a && b"*"QUOTED_AND_OK"*) ! grep -q 'semgrep scan' <<< "$o" && ok || bad "CI full step kept semgrep: $o";; *) bad "CI full step with quoted && failed: $rc $o";; esac
+  printf 'semgrep scan --config p/default .\n' > "$TA/ci-rt/gate/gate.full.cmd"
+  o="$(cd "$TA/bm" && PATH="$TA/ci-bin:$PATH" RUNNER_TEMP="$TA/ci-rt" GATE_BASE=HEAD bash -eo pipefail "$TA/full-step.sh" 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ] && [ -z "$o" ] && ok || bad "CI full step with semgrep only: $rc $o"
+else echo "SKIP CI full-step quoted && run (no PyYAML)"; fi
+# 4. box.sh install_cmd includes PEP 735 dependency-groups support for pyproject.toml
+mkdir -p "$TA/pybox"; : > "$TA/pybox/pyproject.toml"
+fn install_cmd "$PLUG/scripts/box.sh" > "$TA/pybox/ic.sh"
+o="$(cd "$TA/pybox" && bash -c 'cfg() { :; }; . ./ic.sh; install_cmd')"
+case "$o" in *'pip install -e ".[dev]"'*'pip install --group dev'*) ok ;; *) bad "box.sh install_cmd should support pyproject dev extra + PEP 735 group: $o";; esac
 cd "$T"; rm -rf "$TA"
 
 echo "selftest: $pass passed, $failn failed"

@@ -328,6 +328,15 @@ describe('the step that fits the state', () => {
     // and an autopilot run still comes first
     expect(texts('Phase: build\nNext step: nothing\n', 'Autopilot: on\n')).toEqual(['/factory-auto'])
   })
+
+  test('inline STATE.md headers (`Feature: <slug>   Spec: docs/specs/<slug>.md`) resolve in intake', () => {
+    const inline = 'Feature: login   Spec: docs/specs/login.md   Branch: feat/login\nPhase: intake\nNext step: -\n'
+    expect(stepsForState(inline, '')).toEqual([{ label: '/factory-intake login', text: '/factory-intake docs/specs/login.md' }])
+    expect(stepsForState('Feature: login\nPhase: intake\n', '')).toEqual([
+      { label: '/factory-intake login', text: '/factory-intake docs/specs/login.md' },
+    ])
+    expect(stepsForState('Feature: -\nPhase: intake\n', '').map(step => step.text)).not.toContain('/factory-intake -.md')
+  })
 })
 
 describe('names for /factory-spec', () => {

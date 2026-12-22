@@ -1,6 +1,6 @@
 {
   "name": "next-step",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A row of buttons above the prompt with the next step of a mandos build: the reply the leader asked for, or the command that fits the project's state.",
   "license": "MIT"
 }

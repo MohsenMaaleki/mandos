@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
       - name: Merge blockers (open findings, an unchecked BLOCKER in the pull request's description)
         if: github.event_name == 'pull_request'
@@ -53,10 +53,10 @@ jobs:
             echo "::error::the description has an unchecked BLOCKER item: resolve it and tick it"; fail=1
           fi
           exit $fail
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: hashFiles('package.json') != ''
         with: { node-version: 22 }
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: '3.12' }
       - name: Toolchain (pinned and checksummed; edit for your stack)
         timeout-minutes: 5
@@ -82,9 +82,14 @@ jobs:
           if [ -f requirements.txt ]; then
             PYREPO=1; pip install -r requirements.txt
             if [ -f requirements-dev.txt ]; then pip install -r requirements-dev.txt; fi
-          elif [ -f pyproject.toml ] && grep -qE '^\[(project|build-system|tool\.poetry)\]' pyproject.toml; then
-            # a package without requirements.txt: itself, plus its `dev` extra (pip only warns when there is none)
-            PYREPO=1; pip install -e ".[dev]"
+          elif [ -f pyproject.toml ] && grep -qE '^\[(project|build-system|tool\.poetry|dependency-groups)\]' pyproject.toml; then
+            # a package without requirements.txt: itself + `dev` extra, plus PEP 735 `[dependency-groups]` `dev` when present
+            PYREPO=1
+            if grep -qE '^\[(project|build-system|tool\.poetry)\]' pyproject.toml; then pip install -e ".[dev]"; fi
+            if python -c 'import sys, tomllib; sys.exit(0 if "dev" in (tomllib.load(open("pyproject.toml", "rb")).get("dependency-groups") or {}) else 1)' 2>/dev/null \
+               && pip install --help 2>/dev/null | grep -q -- '--group'; then
+              pip install --group dev
+            fi
           fi
           if [ $PYREPO = 1 ]; then
             for tool in "pip-audit==${PIP_AUDIT_VERSION}" "ruff==${RUFF_VERSION}" "mypy==${MYPY_VERSION}" "pytest==${PYTEST_VERSION}"; do
@@ -182,14 +187,42 @@ jobs:
           # every `&&` segment but the ones that start semgrep, wherever they stand (also when semgrep is all there is)
           # (`VAR=value` and `env` in front of a command are not its name: `SEMGREP_SEND_METRICS=off semgrep ...` is semgrep too)
           FULL="$({ grep -vE '^[[:space:]]*(#|$)' "$RUNNER_TEMP/gate/gate.full.cmd" || true; } | head -1 | tr -d '\r' \
-            | python3 -c 'import re, sys; s = [x.strip() for x in sys.stdin.read().split("&&")]; print(" && ".join(x for x in s if x and re.sub(r"^((env|[A-Za-z_][A-Za-z0-9_]*=[^ ]*) +)+", "", x).split()[0].rsplit("/", 1)[-1] != "semgrep"))')"
+            | python3 -c '
+          import re, sys
+          cmd = sys.stdin.read()
+          segs, cur, q, depth, i, n = [], [], None, 0, 0, len(cmd)
+          while i < n:
+              c = cmd[i]
+              if c == "\\" and q != "\x27" and i + 1 < n:
+                  cur.append(cmd[i:i + 2]); i += 2; continue
+              if q:
+                  if c == q: q = None
+                  cur.append(c); i += 1; continue
+              if c in ("\x27", "\"", "`"):
+                  q = c; cur.append(c); i += 1; continue
+              if c == "(": depth += 1
+              elif c == ")" and depth > 0: depth -= 1
+              elif depth == 0 and cmd[i:i + 2] == "&&":
+                  s = "".join(cur).strip()
+                  if s: segs.append(s)
+                  cur = []; i += 2; continue
+              cur.append(c); i += 1
+          s = "".join(cur).strip()
+          if s: segs.append(s)
+          def head(x):
+              t = re.sub(r"^[([ \t\n]+", "", x)
+              t = re.sub(r"^((?:env|exec|[A-Za-z_][A-Za-z0-9_]*=(?:\"[^\"]*\"|\x27[^\x27]*\x27|[^ \t\n]*))(?:[ \t\n]+|$))+", "", t)
+              w = t.split()
+              return w[0].rsplit("/", 1)[-1] if w else ""
+          print(" && ".join(x for x in segs if head(x) != "semgrep"))
+          ')"
           if [ -n "$FULL" ]; then echo "$FULL"; bash -c "$FULL"; fi
   sbom:
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - name: Syft (pinned and checksummed)
         run: |

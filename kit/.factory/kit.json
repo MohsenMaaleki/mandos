@@ -1,7 +1,7 @@
 {
  "kit": "mandos",
- "version": "0.2.0",
- "tested_with": "2.1.354",
+ "version": "0.2.1",
+ "tested_with": "2.1.356",
  "editable": [
   "scripts/gate.cmd",
   "scripts/gate.full.cmd",
@@ -86,8 +86,8 @@
   ".claude/settings.factory.json": "3c92723ed386708634b025ae4480b50a06d935d2f5bc899340a7c1f8da00f7bf",
   ".claude/skills/factory-architecture/SKILL.md": "9a491788af560c1da89e2f1ff9180125eb42e7d0063290baf6fc9a1d8cd08e23",
   ".claude/skills/factory-auto/SKILL.md": "f939b05e17255433e94b538c62123ce02c1d7f745338b6d9a539ab907e9afc9b",
-  ".claude/skills/factory-build/SKILL.md": "b58fa937846cc1daa1b2d32c3efefeae1ec61604068eb9aaaf52f2a4d8d8b4c5",
-  ".claude/skills/factory-fix/SKILL.md": "d8e962586e8e680edd6943aa38bb3ad11eb01fc3ceb80424105f166f237818d0",
+  ".claude/skills/factory-build/SKILL.md": "9233cd7ac0ce9f8410c71fb27de796bcb1aee52e9bf97a80e83cb3e0f26e9e1c",
+  ".claude/skills/factory-fix/SKILL.md": "37265793356f86d2337402d9e84c3401c0c4bd031fd85883b6b431bfbb492fbe",
   ".claude/skills/factory-guardrail/SKILL.md": "7534ea5faf0733462f22ee7ae4edd4c723a78465031c985fda2ffe82e3bbe574",
   ".claude/skills/factory-intake/SKILL.md": "25e57c0491337c7885134848315ed4c7d61055289c6c8ccf4687e357ffdaab2c",
   ".claude/skills/factory-security/SKILL.md": "a47aa037314873e52997ee348d0ea36e91c850eaf5ca94f8913854c99329927d",
@@ -99,7 +99,7 @@
   ".githooks/commit-msg": "d76b412d5ccb63deac0fc6374c5d78865e160f177bbe37570c37e7777897c681",
   ".githooks/pre-commit": "2f6436fca9998cc1a25e37ccd6df9ed422f0cd587f0c9929c0de1950ff9e0ce0",
   ".githooks/pre-merge-commit": "2f6436fca9998cc1a25e37ccd6df9ed422f0cd587f0c9929c0de1950ff9e0ce0",
-  ".github/workflows/factory-gate.yml": "5276d0e6051369e67a8af4ee208ee2fb80c8caae4f908648aea69c01a545c934",
+  ".github/workflows/factory-gate.yml": "b9131b93c9b27268562f25f263c9718ee9cbd358573bc1f665b7eca9231e7a6d",
   ".worktreeinclude": "6e50b9fe4bc704e48d5cfec34b34bd59a1018010e13c502664cd72f1c12b36fe",
   "AGENTS.factory.md": "dda706ce214d12e57f3733cf8abbc177f590d518a734d2b3ee7d739e6553cfb9",
   "CLAUDE.factory.md": "c493f1b75f0324ef31ad31a8220336534fd79f0f69b3fa2885348958448f7621",
@@ -110,7 +110,7 @@
   "scripts/adb.sh": "ae4756d05c8a5782e79905c04d3c84e04124593817afa667c8081462d5cd4e50",
   "scripts/box/node.Dockerfile": "42f021519ecf76ba1cb528fa1580f415c17b9cc57b75de313a983578b3aabc6c",
   "scripts/box/python.Dockerfile": "1102089726e2cdf6abf645c0db25511604894f43df3760e7181f556580345d17",
-  "scripts/box.sh": "82437c099f47f3e09795aeff111c11999788d8942230c37988bce6205eea846c",
+  "scripts/box.sh": "94f2fa338d913f80cc6454517b002e234daf136b16f536cfc97bb4f0e330bc85",
   "scripts/device.sh": "9d0db462ee98611b2a34b793be19756a0925a6d43c5fe84a6cfa72996aa3af51",
   "scripts/factory.py": "e307c586b866a439cfb6031727b2431a313ac8de50f920421f9685320d7612f7",
   "scripts/gate.cmd": "d7a4e33fde9c85eb2a20f81c37d94745ce74c9d1e816bc08639ae582b0ff41ed",
@@ -119,18 +119,18 @@
   "scripts/gate.model.cmd": "e266746067dec348f97724ffc8b1a8a1c1cae93f88518ece7fa9d1f7673edf06",
   "scripts/gate.sh": "c85781198fc4da276844f8d5803094d07884a2cc708b1351928a605bfe902d68",
   "scripts/hook.sh": "1bd8d4ed0292c7c7955a9b46113de299449f2a99221ea69b93f25488d1436707",
-  "scripts/launch-leader.sh": "cd9d013040b7ba420dd2d80b294a8464f947e2c12ddb9a1a95c0f60ef9bbecd5",
-  "scripts/selftest.sh": "6d0f10743aaebaca14b6bd1c755cd7e8006cc7cadfc4cd99be2a1947d0e1aa35",
+  "scripts/launch-leader.sh": "3772b50f2cd6c3d1a0371ec1caae65fa7c5236ec7100763755f9b85ac2097fbf",
+  "scripts/selftest.sh": "6d8d58587d93ea770ca1125918cd62d7a7ae77fd5cd9050b699864e69ca9a2ad",
   "scripts/verify.cmd": "fadf4ee3006d9e1fe203925a076db82e603d48a77162796698f2299e21beb31b",
-  "scripts/web.sh": "ce820bfab89c194f88fd5fcbefc93bddecefa20347d87dabae6207ec36f017ee"
+  "scripts/web.sh": "05a52bc9a2b5c0cc5c44a90855fa8dcca8fd3763168479131fa0168c1b9481ae"
  },
  "mods": {
   "next-step": {
-   "version": "0.1.0",
+   "version": "0.1.1",
    "files": {
-    ".claude-plugin/plugin.json": "f77b0a6fb829b99ccfaf67549eb176568c45af78020fb43dee6dbf194d6a0dcc",
+    ".claude-plugin/plugin.json": "f44ee7798d252ef9bda65b1da989d0f22569a3ba99e83fcf8ecaddafc4ae9f77",
     "hooks/hooks.json": "d842d789476d67282d0f04b7e5fdc68a3d981ccec65dd79cfa2d11eed13fb828",
-    "hooks/register.tsx": "f3c016264cfe206552d0f07d1ea5b320536b36b58590f7e45505f9e73a8d362e"
+    "hooks/register.tsx": "d21dcb5c44158f349966a5d8ee457d60fc6ba3bd22aeef38c08d78f5bd62891e"
    }
   },
   "question-timeout": {

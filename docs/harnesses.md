@@ -39,10 +39,9 @@ Without them (any other harness) nothing is checked before a tool call; the gate
 
 ## Setup for Codex, Gemini CLI, Cursor, or a generic harness
 
-1. Create `.factory.json` with your `"harness"` (`"codex"`, `"gemini"`, `"cursor"`, or `"generic"`) and `"box"` (`"node"` or
-   `"python"`; no container possible: leave `"box"` out and set `"no_box": "<reason>"`):
+1. Create `.factory.json` with your `"harness"` (`"codex"`, `"gemini"`, `"cursor"`, or `"generic"`) and `"box"` + `"box_mode"` (`"ship"` for fast host task gates + Docker at ship/deps/probes, `"strict"` for full container lockdown, or `"off"` when no container is used; legacy `"no_box": "<reason>"` also works):
    ```json
-   { "harness": "codex", "box": "node", "models_preset": "balanced", "gate_attempts": 3 }
+   { "harness": "codex", "box": "node", "box_mode": "ship", "models_preset": "balanced", "gate_attempts": 3 }
    ```
 2. Install core files only (skips `.claude/`, `CLAUDE.factory.md`, `scripts/hook.sh`, `scripts/launch-leader.sh`):
    ```bash

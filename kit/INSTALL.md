@@ -17,8 +17,8 @@ run that file; `.tasks/` is never committed.
 ## 1. Check the ground
 - `git rev-parse --show-toplevel` must be this folder, the tree clean (`git status --porcelain` empty). Dirty tree:
   stop and tell the human to commit or stash first.
-- `claude --version` is 2.1.319 or newer; `docker info` works (if not, ask the human: start Docker, or run without the box,
-  which is their decision and goes into `.factory.json` as `"no_box": "<the reason>"`).
+- `claude --version` is 2.1.319 or newer; `docker info` works (if not, ask the human: start Docker for `"box_mode": "ship"` | `"strict"`,
+  or choose host-only `"box_mode": "off"` in `.factory.json`).
 - Note whether `.factory.json`, `.factory/kit.json` or `scripts/gate.sh` already exist (an older kit: this is an upgrade).
 
 ## 2. Detect the stack

@@ -90,12 +90,26 @@ else
 fi
 
 # 3. instructions for the new leader (it reads this file first; the prompt stays one line)
-# With a box ("box" in .factory.json) nothing is installed on this machine: the box installs, inside its own container.
-if grep -qE '"box"[[:space:]]*:[[:space:]]*"[^"]' <<< "$CFG1"; then INSTALL="bash scripts/box.sh install"
-elif [ -f pnpm-lock.yaml ]; then INSTALL="pnpm install --frozen-lockfile --prefer-offline"
-elif [ -f package-lock.json ]; then INSTALL="npm ci --prefer-offline"
-elif [ -f requirements.txt ]; then INSTALL="pip install -r requirements.txt"
-else INSTALL="(nothing to install)"; fi
+# With a box in strict mode nothing is installed on this machine; ship installs both host + box; off installs host only.
+HAS_BOX=0; grep -qE '"box"[[:space:]]*:[[:space:]]*"[^"]' <<< "$CFG1" && HAS_BOX=1
+BMODE="$(grep -oE '"box_mode"[[:space:]]*:[[:space:]]*"[^"]*"' <<< "$CFG1" | head -1 | sed -E 's/.*"([^"]*)"$/\1/' | tr '[:upper:]' '[:lower:]')"
+if [ "$BMODE" = off ] || [ $HAS_BOX = 0 ]; then EFF_BM=off
+elif [ "$BMODE" = ship ]; then EFF_BM=ship
+else EFF_BM=strict; fi
+if [ -f pnpm-lock.yaml ]; then HOST_INSTALL="pnpm install --frozen-lockfile --prefer-offline"
+elif [ -f package-lock.json ]; then HOST_INSTALL="npm ci --prefer-offline"
+elif [ -f yarn.lock ]; then
+  if [ -f .yarnrc.yml ]; then HOST_INSTALL="yarn install --immutable"; else HOST_INSTALL="yarn install --frozen-lockfile"; fi
+elif [ -f requirements.txt ]; then
+  HOST_INSTALL="pip install -r requirements.txt"
+  [ -f requirements-dev.txt ] && HOST_INSTALL="$HOST_INSTALL -r requirements-dev.txt"
+elif [ -f pyproject.toml ]; then HOST_INSTALL='pip install -e ".[dev]"'
+else HOST_INSTALL=""; fi
+if [ "$EFF_BM" = strict ]; then INSTALL="bash scripts/box.sh install"
+elif [ "$EFF_BM" = ship ]; then
+  if [ -n "$HOST_INSTALL" ]; then INSTALL="$HOST_INSTALL && bash scripts/box.sh install"
+  else INSTALL="bash scripts/box.sh install"; fi
+else INSTALL="${HOST_INSTALL:-(nothing to install)}"; fi
 cat > "$WT/.tasks/LAUNCH.md" <<EOF
 # You are $NAME, started by the leader in $ROOT (branch $FROM) to build $FEAT in parallel.
 Upstream branch: $FROM (in its ship phase). Main: $MAINREF. Your branch: $BR (stacked on $FROM).

@@ -25,7 +25,7 @@ You are the leader. Fast tier for small `S0` changes only. Argument: `$ARGUMENTS
    - `<= 20` lines in 1 file: edit inline yourself, then run step 4.
    - `21-50` lines or 2 files: spawn ONE fresh `implementer` (`builder` model from `python scripts/factory.py models`): *"Build `.tasks/FIX-01.md`. Return one line."* (If pre-existing dirty files exist, run `python scripts/factory.py baseline FIX-01` first.)
 4. **Gate and commit**:
-   - The gate runs once. With `"box"` set and a builder that returned `GATE=PASS`, its signed `.gate-pass` stamp is that run: go on to the commit (the pre-commit hook checks the stamp, and runs the gate again only if the tree changed). After an inline edit, or under `"no_box"`, run `bash scripts/gate.sh FIX-01` yourself (it proves lint, types, tests, named acceptance test, secret scan, no escape hatches, no protected-file changes).
+   - The gate runs once. When a builder returned `GATE=PASS`, its signed `.gate-pass` stamp covers that exact tree (the pre-commit hook verifies it and re-runs the gate automatically if the tree changed). After an inline edit — or if you edited anything after the builder under `"box_mode": "ship"` / `"off"` or legacy `"no_box"` — run `bash scripts/gate.sh FIX-01` yourself (it proves lint, types, tests, named acceptance test, secret scan, no escape hatches, no protected-file changes).
    - **Bug-class guardrail** (for bug fixes, not pure copy tweaks): ask once *"Can a lint rule or type prevent this bug class?"* — if added (or for a recurring mistake), append one line to `docs/guardrails.md` (or run `/factory-guardrail`).
    - `git add -A && git commit -m "fix(<scope>): FIX-01 <subject>"` (or `chore`/`docs`).
    - Push / open PR if asked (CI still runs the full gate + SAST).

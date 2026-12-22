@@ -186,7 +186,16 @@ export const suggested = (state: string): Suggested => {
 /** What fits the project's state when the leader asked for nothing: `.tasks/STATE.md` and the autopilot file. */
 export const stepsForState = (state: string, autopilot: string): Step[] => {
   const phase = /^Phase:[ \t]*([a-z]+)/im.exec(state)?.[1]?.toLowerCase()
-  const feature = /^Feature:[ \t]*(\S+\.md)/im.exec(state)?.[1]
+  const spec = /(?:^|[ \t])Spec:[ \t]*`?([^\s`()]+?\.md)`?/im.exec(state)?.[1]
+  const rawFeature = /^Feature:[ \t]*`?([^\s`,;]+)`?/im.exec(state)?.[1]
+  const cand =
+    spec ??
+    (rawFeature === undefined || /^(?:-|none|n\/a)$/i.test(rawFeature)
+      ? undefined
+      : rawFeature.endsWith('.md')
+        ? rawFeature
+        : `docs/specs/${rawFeature.split('/').at(-1)}.md`)
+  const feature = cand !== undefined && !cand.includes('..') && !cand.startsWith('/') ? cand : undefined
   const pick = /^Next feature:[ \t]*(.*)$/im.exec(state)?.[1] ?? ''
   // the leader's own closing line, kept in the state file for a session that starts without a message. Undefined: no
   // such line, or one that names no reply (`Next step: -`), so the phase decides. Empty: the line says there is nothing

@@ -482,7 +482,7 @@ install_cmd() {
   elif [ -f yarn.lock ]; then printf 'yarn install --frozen-lockfile'
   elif [ -f package.json ]; then printf 'npm install --no-audit --no-fund'
   elif [ -f requirements.txt ]; then printf 'python -m venv /work/.venv && pip install -r requirements.txt pip-audit'; [ -f requirements-dev.txt ] && printf ' -r requirements-dev.txt'
-  elif [ -f pyproject.toml ]; then printf 'python -m venv /work/.venv && pip install -e . pip-audit'
+  elif [ -f pyproject.toml ]; then printf '%s' 'python -m venv /work/.venv && pip install pip-audit && { ! grep -qE "^\[(project|build-system|tool\.poetry)\]" pyproject.toml || pip install -e ".[dev]"; } && { ! python -c '\''import sys,tomllib; sys.exit(0 if "dev" in (tomllib.load(open("pyproject.toml","rb")).get("dependency-groups") or {}) else 1)'\'' 2>/dev/null || ! pip install --help 2>/dev/null | grep -q -- --group || pip install --group dev; }'
   else printf 'true'; fi
 }
 case "$CMD" in

@@ -13,7 +13,7 @@ guarantee in the most stable layer that can hold it.**
 |---|---|---|
 | Commits only land on a tree that passed the gate | `.githooks/pre-commit` re-runs the gate unless the tree is stamped | a commit that would skip the hooks is refused for everyone: `--no-verify`, `-n`, a hooks path or git config on the command, hooks that are not active |
 | The gate can't be made green by editing gate, hooks, settings, CI, scanner config or instruction files (`CLAUDE.md`, `AGENTS.md`...) | `gate.sh` refuses to stamp (`class=protected`); `Edit` deny rules in settings for the kit's own files; the guard hook for the rest | builders can't Edit/Write those paths |
-| A builder's PASS is checked, not trusted | with a box, `.githooks/pre-commit` verifies the builder's signed `.gate-pass` stamp for the exact `git write-tree` (re-running `gate.sh` automatically if the tree changed; under `"no_box"` the leader re-runs `gate.sh` first), and `--full` + CI run the full suite | agent shell commands touching the stamp or its key are refused; hand-back checks the stamp |
+| A builder's PASS is checked, not trusted | `.githooks/pre-commit` verifies the signed `.gate-pass` stamp for the exact `git write-tree` (re-running `gate.sh` automatically if the tree changed; in `"strict"` mode builders run inside the offline box so project code cannot read the signing key, while in `"ship"`/`"off"`/`"no_box"` the leader re-runs `gate.sh` if it edited anything after the builder), and `--full` + CI run the full suite | agent shell commands touching the stamp or its key are refused; hand-back checks the stamp |
 | Agents' file tools write inside the repo only | `blockWritesOutsideWorkingDirectories` (settings, every mode) | agent writes elsewhere are refused |
 | A hijacked or broken guard can't wave an agent through | the guard hook has `onFailure: block` and fails closed for agents | - |
 | Nobody re-points a session with a planted instruction file, or what the gate runs with a planted command file (`.factory.json`, `gate*.cmd`, `verify.cmd`, the kit's scripts and hooks, the box's files, workflows) | `factory.py trust` lock, signed per user outside git, so a cloned or pulled `trust.json` approves nothing; a new, changed or deleted file makes it `CHANGED`; `gate.sh`, `box.sh`, `verify` and `second-opinion` refuse to run until `TRUST=OK` | doctor and every session start report it |
@@ -55,9 +55,9 @@ in a row or 20 in a session it asks instead of deciding, so a run nobody watches
 `docs/unattended.md` in the mandos repository.
 
 Hooks catch accidents and are not a security boundary (the guard fails closed for agents, but a hook can still be
-skipped by the harness). The built-in permission settings, the gate and CI are the walls: use them. With a box the
-builder runs the gate, and `.githooks/pre-commit` verifies its signed stamp for the exact tree at the commit,
-re-running the gate when the tree changed; under `"no_box"` the leader runs it first.
+skipped by the harness). The built-in permission settings, the gate and CI are the walls: use them. `.githooks/pre-commit`
+verifies the signed `.gate-pass` stamp for the exact tree at the commit, re-running the gate when the tree changed
+(under `"box_mode": "ship"` / `"off"` or legacy `"no_box"`, the leader re-runs `gate.sh` if it edited anything after the builder).
 
 **Known limits of this model** (say them out loud rather than pretend):
 - Every agent runs as your user on your machine. The guard reads command text. It judges every word the way the
@@ -65,12 +65,9 @@ re-running the gate when the tree changed; under `"no_box"` the leader runs it f
   the leader-owned names), refuses eval, variables as commands, `$IFS`, `$'...'`, links and agents' PowerShell, keeps
   agents' writes inside the repository, and lets agents only read kit files; what it can't see is a program an agent
   writes and then runs outside the box. That is why agents can't commit, `.githooks/pre-commit` verifies the signed
-  stamp for the exact tree (and under `"no_box"` the leader runs the gate itself before every commit), `--full` runs
+  stamp for the exact tree (and under `"box_mode": "ship"` / `"off"` or legacy `"no_box"` the leader re-runs the gate after any edits of its own), `--full` runs
   at ship, and CI runs it again on every push.
-- The box is required. Without one, project code runs on this machine as you and could read the gate's key, so a
-  stamp proves little: `doctor` reports FAIL. A repo that truly can't use a box says why in `.factory.json`
-  (`"no_box": "<reason>"`), and `doctor` then warns on every run; there the leader's own gate run and CI are what
-  count.
+- Docker scope is configurable via `"box_mode"` in `.factory.json`: `"strict"` (default when `"box"` is set without `"box_mode"`) runs every gate and agent project command inside offline Docker so untrusted project code cannot read `~/.factory/gate.key`; `"ship"` (recommended for solo/trusted repos) runs fast per-task/`--red` gates on the host and uses Docker for `box.sh install`, `audit`, `probe`, and `gate.sh --full`; `"off"` is a first-class host-only mode (`doctor` reports `OK box: mode=off`; legacy `"no_box": "<reason>"` still works and warns). Whenever project code runs on the host, CI is the hard wall against local key access.
 - The leader's own risky verbs ask you first, each time: a networked command or a shell in the box, a dependency
   install, and a raw device command (`ask` rules in the settings). In a run nobody watches they are refused and
   parked.
@@ -593,7 +590,7 @@ The steps in short; `kit/INSTALL.md` in the mandos repository has them in full, 
 2. Edit `scripts/gate.cmd`, `scripts/gate.deps.cmd` and `scripts/gate.full.cmd` for the stack (§6; test runners
    verbose), `REVIEW.md` for what "broken" means in this repo, and `.worktreeinclude` for any other untracked file
    the tests need.
-2b. The box (required unless the human sets `"no_box": "<reason>"`; needs Docker running): `"box": "node"` or `"python"` in `.factory.json` (step 5),
+2b. The box (choose `"box_mode": "ship" | "strict" | "off"` in `.factory.json`; `"ship"` and `"strict"` need Docker running, `"off"` runs host-only with no Docker required): `"box": "node"` or `"python"` in `.factory.json` (step 5),
    `box_copy_in` for gitignored files the tests need, then `FACTORY_UNLOCK=1 bash scripts/box.sh build` (the install and a first
    `box.sh run "pnpm test"` come in step 6). Another stack: copy a Dockerfile in `scripts/box/`, keep the `LABEL` line and a
    non-root user, pin the base image by tag and digest.
@@ -606,7 +603,7 @@ The steps in short; `kit/INSTALL.md` in the mandos repository has them in full, 
    `git config core.hooksPath .githooks`, or, in a husky repo, make `.husky/pre-commit`, `pre-merge-commit` and
    `commit-msg` run `bash .githooks/<name> "$@"`.
 5. `.factory.json` (turns the hooks on): `{ "gate_attempts": 3, "protected_paths": [], "android_package": "<app.json expo.android.package>",
-   "question_timeout_min": 15, "worktree_copy": [], "device_bundle": "metro", "metro_port": 8081, "devices": ["android-local"], "ios_bundle_id": "<ios.bundleIdentifier>", "cloud_max_minutes": 30, "models_preset": "balanced", "device_blocks_merge": false, "box": "node" }` (`worktree_copy`: untracked paths a second worktree needs,
+   "question_timeout_min": 15, "worktree_copy": [], "device_bundle": "metro", "metro_port": 8081, "devices": ["android-local"], "ios_bundle_id": "<ios.bundleIdentifier>", "cloud_max_minutes": 30, "models_preset": "balanced", "device_blocks_merge": false, "box": "node", "box_mode": "ship" }` (`worktree_copy`: untracked paths a second worktree needs,
    e.g. `["apps/api/.env", "eas.json"]`; box fields in §6). Optional: `"invariant_check": false` turns the invariant
    check off; `"invariant_red": true` turns fail-first `--red` on for `S0` tasks too (default is `S1`/`S2` + `Re-prove:` only; `false` disables it everywhere); `"max_review_rounds": 2`, `"max_stacked_prs": 3`, `"max_open_reality": 15`; `"verify_cmd"` (or `scripts/verify.cmd`; with a box `verify` runs inside it, `"verify_host": true` runs it on this machine instead, for tools the box lacks: a browser, a device), `"second_opinion_cmd"` (`"second_opinion_scope": "s1_s2" | "t2_plus" | "all"`: the leader's policy for when to call it; doctor checks the value, the command itself doesn't filter), `"architecture_path"`, `"check_timeout_sec"`; `"gate_observe_until": "YYYY-MM-DD"` (at most 31
    days ahead, and only once committed) lets commits through that the gate would block, logged in

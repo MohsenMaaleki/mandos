@@ -9,7 +9,7 @@ issue. Say which version you use (`.factory/kit.json`), your system, and the ste
 
 | Version | Security fixes |
 |---|---|
-| latest `0.1.x` | yes |
+| latest `0.2.x` | yes |
 | anything older | no: update with `python scripts/factory.py upgrade "<path to mandos>/kit" --apply` |
 
 ## What to expect
