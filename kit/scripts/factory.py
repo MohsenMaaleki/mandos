@@ -1138,13 +1138,184 @@ OPT_WRAPPERS = {"env", "exec", "sudo", "time", "nice", "nohup", "command", "buil
 SEG_SPLIT = re.compile(r"\|\||&&|\|&|(?<![<>])&(?![>&])|[;|\n]|\$\(|`|[<>]\(|(?:^|\s)[({](?=\s|\w)")
 
 
+_HEREDOC_RE = re.compile(r"<<(-?)[ \t]*(?:(['\"])([^\s'\";|&<>()]+)\2|\\([^\s'\";|&<>()]+)|([^\s'\";|&<>()]+))")
+SHELL_INTERP_HEADS = ("sh", "bash", "zsh", "dash", "ksh", "pwsh", "powershell", "cmd")
+
+
+def _extract_heredocs(cmd):
+    """Return list of `(body, quoted)` for every heredoc in `cmd`, honoring quotes, escapes, comments, and FIFO order."""
+    out, i, n, q, word_start, pending = [], 0, len(cmd), "", True, []
+    while i < n:
+        c = cmd[i]
+        if q == "'":
+            if c == "'":
+                q = ""
+            i += 1
+            word_start = False
+            continue
+        if q == '"':
+            if c == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if c == '"':
+                q = ""
+            i += 1
+            word_start = False
+            continue
+        if c == "\\" and i + 1 < n:
+            i += 2
+            word_start = False
+            continue
+        if c in "'\"":
+            q = c
+            i += 1
+            word_start = False
+            continue
+        if c == "#" and word_start:
+            j = cmd.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if cmd.startswith("<<", i) and not cmd.startswith("<<<", i) and (i == 0 or cmd[i - 1] != "<"):
+            m = _HEREDOC_RE.match(cmd, i)
+            if m:
+                strip_t = bool(m.group(1))
+                quoted_h = bool(m.group(2) or m.group(4))
+                delim = m.group(3) or m.group(4) or m.group(5)
+                pending.append((delim, quoted_h, strip_t))
+                i = m.end()
+                word_start = False
+                continue
+        if c == "\n" and pending:
+            lines = cmd[i + 1:].split("\n")
+            pos = 0
+            for delim, quoted_h, strip_t in pending:
+                end = next((k for k in range(pos, len(lines))
+                            if (lines[k].lstrip("\t").rstrip("\r") if strip_t else lines[k].rstrip("\r")) == delim), None)
+                if end is None:
+                    out.append(("\n".join(lines[pos:]), quoted_h))
+                    pos = len(lines)
+                    break
+                out.append(("\n".join(lines[pos:end]), quoted_h))
+                pos = end + 1
+            pending.clear()
+            i += 1 + sum(len(l) + 1 for l in lines[:pos])
+            word_start = True
+            continue
+        i += 1
+        word_start = c in " \t\r\n|&;()<>"
+    return out
+
+
+def _extract_herestrings(cmd):
+    """Return decoded bodies of `<<<` here-strings in `cmd`."""
+    out, i, n, q, word_start = [], 0, len(cmd), "", True
+    while i < n:
+        c = cmd[i]
+        if q == "'":
+            if c == "'":
+                q = ""
+            i += 1
+            continue
+        if q == '"':
+            if c == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if c == '"':
+                q = ""
+            i += 1
+            continue
+        if c == "\\" and i + 1 < n:
+            i += 2
+            word_start = False
+            continue
+        if c in "'\"":
+            q = c
+            i += 1
+            word_start = False
+            continue
+        if c == "#" and word_start:
+            j = cmd.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if cmd.startswith("<<<", i):
+            j = i + 3
+            while j < n and cmd[j] in " \t":
+                j += 1
+            tok, tq = [], ""
+            while j < n:
+                ch = cmd[j]
+                if tq == "'":
+                    if ch == "'":
+                        tq = ""
+                    else:
+                        tok.append(ch)
+                    j += 1
+                elif tq == '"':
+                    if ch == "\\" and j + 1 < n:
+                        tok.append(cmd[j + 1])
+                        j += 2
+                    elif ch == '"':
+                        tq = ""
+                        j += 1
+                    else:
+                        tok.append(ch)
+                        j += 1
+                else:
+                    if ch == "\\" and j + 1 < n:
+                        tok.append(cmd[j + 1])
+                        j += 2
+                    elif ch in "'\"":
+                        tq = ch
+                        j += 1
+                    elif ch in " \t\r\n;|&()<>":
+                        break
+                    else:
+                        tok.append(ch)
+                        j += 1
+            if tok:
+                out.append("".join(tok))
+            i = j
+            word_start = False
+            continue
+        i += 1
+        word_start = c in " \t\r\n|&;()<>"
+    return out
+
+
+def _bare_stdin_shell(head, args):
+    """True when `head` (or a wrapped program under `WRAPPER_HEADS`) is a shell interpreter reading commands from stdin."""
+    if head in WRAPPER_HEADS:
+        for i, a in enumerate(args):
+            w = re.sub(r"\.exe$", "", a.strip("'\"").replace("\\", "/").rsplit("/", 1)[-1].lower())
+            if w in SHELL_INTERP_HEADS:
+                return _bare_stdin_shell(w, args[i + 1:])
+        return False
+    if head not in SHELL_INTERP_HEADS:
+        return False
+    skip_next = False
+    for a in args:
+        ca = a.strip("'\"")
+        if skip_next:
+            skip_next = False
+            continue
+        if re.fullmatch(r"(?i)(?:-[a-z]*c|-command|/c)", ca):
+            return False
+        if ca in ("-o", "+o", "--rcfile", "--init-file"):
+            skip_next = True
+            continue
+        if ca == "--" or ca.startswith(("-", "+")) or ca.startswith(("<", ">")):
+            continue
+        return False
+    return True
+
+
 def _shell_segments_tokens(cmd):
     """Split `cmd` into segments of raw tokens (preserving quotes and backslashes on each token), honoring single/double
     quotes, escapes, `#` comments and heredoc bodies, while still splitting unescaped `$(` and backticks inside double
     quotes. Fails closed to `SEG_SPLIT.split(cmd)` on unclosed quotes."""
     segs, cur_seg, cur_tok = [], [], []
     i, n, q, word_start = 0, len(cmd), "", True
-    pending = None  # (delim, quoted, strip_tabs)
+    pending = []  # FIFO list of (delim, quoted, strip_tabs)
 
     def flush_tok():
         if cur_tok:
@@ -1208,30 +1379,35 @@ def _shell_segments_tokens(cmd):
             i = n if j < 0 else j
             continue
         if cmd.startswith("<<", i) and not cmd.startswith("<<<", i) and (i == 0 or cmd[i - 1] != "<"):
-            m = re.match(r"<<(-?)[ \t]*(?:(['\"])(\w+)\2|(\w+))", cmd[i:])
+            m = _HEREDOC_RE.match(cmd, i)
             if m:
                 strip_t = bool(m.group(1))
-                quoted_h = bool(m.group(2))
-                delim = m.group(3) or m.group(4)
-                pending = (delim, quoted_h, strip_t)
+                quoted_h = bool(m.group(2) or m.group(4))
+                delim = m.group(3) or m.group(4) or m.group(5)
+                pending.append((delim, quoted_h, strip_t))
                 cur_tok.append(m.group(0))
-                i += m.end()
+                i = m.end()
                 word_start = False
                 continue
-        if c == "\n" and pending is not None:
-            delim, quoted_h, strip_t = pending
-            pending = None
+        if c == "\n" and pending:
             flush_seg()
             lines = cmd[i + 1:].split("\n")
-            end = next((k for k, l in enumerate(lines)
-                        if (l.lstrip("\t").rstrip("\r") if strip_t else l.rstrip("\r")) == delim), None)
-            if end is not None:
-                body = "\n".join(lines[:end])
+            pos = 0
+            for delim, quoted_h, strip_t in pending:
+                end = next((k for k in range(pos, len(lines))
+                            if (lines[k].lstrip("\t").rstrip("\r") if strip_t else lines[k].rstrip("\r")) == delim), None)
+                if end is None:
+                    pos = -1
+                    break
+                body = "\n".join(lines[pos:end])
                 if not quoted_h and ("$(" in body or "`" in body):
                     _, bodies = subst_mask(body)
                     for b in bodies:
                         segs.extend(_shell_segments_tokens(b))
-                i += 1 + sum(len(l) + 1 for l in lines[:end + 1])
+                pos = end + 1
+            pending.clear()
+            if pos >= 0:
+                i += 1 + sum(len(l) + 1 for l in lines[:pos])
                 word_start = True
                 continue
             i += 1
@@ -1297,9 +1473,10 @@ def _shell_segments_tokens(cmd):
 
 
 def _unquoted_redirects(cmd):
-    """Extract raw target tokens of unquoted `>` / `>>` / `>|` / `&>` / `2>` redirections, ignoring quotes, comments,
-    heredoc bodies, and fd-duplications (`2>&1`, `>&-`). Falls back to regex on unclosed quotes (fail-closed)."""
-    targets, i, n, q, word_start, pending = [], 0, len(cmd), "", True, None
+    """Extract raw target tokens of unquoted `>` / `>>` / `>|` / `&>` / `2>` redirections, recursing into command
+    substitutions (`$(...)`, backticks — including inside double quotes and unquoted heredocs), ignoring literal
+    quotes, comments, quoted heredoc bodies, and fd-duplications (`2>&1`, `>&-`). Falls back to regex on unclosed quotes."""
+    targets, i, n, q, word_start, pending = [], 0, len(cmd), "", True, []
     while i < n:
         c = cmd[i]
         if q == "'":
@@ -1311,6 +1488,19 @@ def _unquoted_redirects(cmd):
         if q == '"':
             if c == "\\" and i + 1 < n:
                 i += 2
+                continue
+            if c == "$" and cmd[i + 1:i + 2] == "(":
+                j = _subst_end(cmd, i + 2)
+                inner = cmd[i + 2:j - 1] if cmd[j - 1:j] == ")" else cmd[i + 2:]
+                targets.extend(_unquoted_redirects(inner))
+                i = j
+                continue
+            if c == "`":
+                j = i + 1
+                while j < n and cmd[j] != "`":
+                    j += 2 if cmd[j] == "\\" else 1
+                targets.extend(_unquoted_redirects(cmd[i + 1:j]))
+                i = j + 1
                 continue
             if c == '"':
                 q = ""
@@ -1330,21 +1520,49 @@ def _unquoted_redirects(cmd):
             j = cmd.find("\n", i)
             i = n if j < 0 else j
             continue
+        if c == "$" and cmd[i + 1:i + 2] == "(":
+            j = _subst_end(cmd, i + 2)
+            inner = cmd[i + 2:j - 1] if cmd[j - 1:j] == ")" else cmd[i + 2:]
+            targets.extend(_unquoted_redirects(inner))
+            i = j
+            word_start = False
+            continue
+        if c == "`":
+            j = i + 1
+            while j < n and cmd[j] != "`":
+                j += 2 if cmd[j] == "\\" else 1
+            targets.extend(_unquoted_redirects(cmd[i + 1:j]))
+            i = j + 1
+            word_start = False
+            continue
         if cmd.startswith("<<", i) and not cmd.startswith("<<<", i) and (i == 0 or cmd[i - 1] != "<"):
-            m = re.match(r"<<(-?)[ \t]*(?:(['\"])(\w+)\2|(\w+))", cmd[i:])
+            m = _HEREDOC_RE.match(cmd, i)
             if m:
-                pending = (m.group(3) or m.group(4), bool(m.group(1)))
-                i += m.end()
+                strip_t = bool(m.group(1))
+                quoted_h = bool(m.group(2) or m.group(4))
+                delim = m.group(3) or m.group(4) or m.group(5)
+                pending.append((delim, quoted_h, strip_t))
+                i = m.end()
                 word_start = False
                 continue
-        if c == "\n" and pending is not None:
-            delim, strip_t = pending
-            pending = None
+        if c == "\n" and pending:
             lines = cmd[i + 1:].split("\n")
-            end = next((k for k, l in enumerate(lines)
-                        if (l.lstrip("\t").rstrip("\r") if strip_t else l.rstrip("\r")) == delim), None)
-            if end is not None:
-                i += 1 + sum(len(l) + 1 for l in lines[:end + 1])
+            pos = 0
+            for delim, quoted_h, strip_t in pending:
+                end = next((k for k in range(pos, len(lines))
+                            if (lines[k].lstrip("\t").rstrip("\r") if strip_t else lines[k].rstrip("\r")) == delim), None)
+                if end is None:
+                    pos = -1
+                    break
+                body = "\n".join(lines[pos:end])
+                if not quoted_h and ("$(" in body or "`" in body):
+                    _, bodies = subst_mask(body)
+                    for b in bodies:
+                        targets.extend(_unquoted_redirects(b))
+                pos = end + 1
+            pending.clear()
+            if pos >= 0:
+                i += 1 + sum(len(l) + 1 for l in lines[:pos])
                 word_start = True
                 continue
             i += 1
@@ -1513,8 +1731,8 @@ def subst_mask(cmd):
             j = cmd.find("\n", i)
             i = n if j < 0 else j
             continue
-        if cmd.startswith("<<", i) and not cmd.startswith("<<<", i) and cmd[i - 1:i] != "<" and (m := re.match(r"<<-?[ \t]*(['\"])(\w+)\1", cmd[i:])):
-            pending = m.group(2)
+        if cmd.startswith("<<", i) and not cmd.startswith("<<<", i) and cmd[i - 1:i] != "<" and (m := re.match(r"<<-?[ \t]*(?:(['\"])([^\s'\";|&<>()]+)\1|\\([^\s'\";|&<>()]+))", cmd[i:])):
+            pending = m.group(2) or m.group(3)
             out.append("<<H")
             i, word_start = i + m.end(), False
             continue
@@ -1947,10 +2165,10 @@ def mask_quotes(cmd):
         elif c == "#" and word_start:  # a comment runs to the end of the line; a quote inside it opens nothing
             j = cmd.find("\n", i)
             i = n if j < 0 else j
-        elif cmd.startswith("<<", i) and not cmd.startswith("<<<", i) and (m := re.match(r"<<(-?)[ \t]*(?:(['\"])(\w+)\2|(\w+))", cmd[i:])):
-            pending = (m.group(3) or m.group(4), bool(m.group(2)), bool(m.group(1)))
+        elif cmd.startswith("<<", i) and not cmd.startswith("<<<", i) and (i == 0 or cmd[i - 1] != "<") and (m := _HEREDOC_RE.match(cmd, i)):
+            pending = (m.group(3) or m.group(4) or m.group(5), bool(m.group(2) or m.group(4)), bool(m.group(1)))
             out.append("<<H")
-            i, word_start = i + m.end(), False
+            i, word_start = m.end(), False
         elif c == "\n" and pending:
             delim, quoted_h, strip_t = pending
             pending = None
@@ -2073,7 +2291,7 @@ def shell_commands(cmd):
         lex.whitespace = " \t\r"
         lex.whitespace_split = True
         lex.commenters = ""  # `#` inside a word is text to the shell; a script must not hide behind it
-        out, cur = [], []
+        out, cur, has_shell_prog = [], [], [False]
         for t in lex:
             if t and all(c in ";&|()<>\n" for c in t):
                 out, cur = out + [cur] * bool(cur), []
@@ -2683,6 +2901,34 @@ def shell_check(root, cmd, cwd=None, depth=0):
         if head in TOOLCHAIN_HEADS or raw.startswith(("./", "../")) or raw.lower().endswith(scripty):
             return (f"`{raw}` would run project code on this machine. This repo has a box: use `bash scripts/box.sh run \"<cmd>\"` "
                     "(tests, scripts, builds; offline) or `bash scripts/gate.sh <ID>`.")
+    # Shell interpreters reading commands from heredocs, here-strings, or piped stdin (every box_mode, incl. ship/off)
+    segs_all = segments(host_cmd)
+    has_shell_interp = any(
+        h in SHELL_INTERP_HEADS or (h in WRAPPER_HEADS and any(
+            re.sub(r"\.exe$", "", a.strip("'\"").replace("\\", "/").rsplit("/", 1)[-1].lower()) in SHELL_INTERP_HEADS for a in a_list))
+        for h, a_list, _ in segs_all)
+    if has_shell_interp:
+        heredocs = _extract_heredocs(host_cmd)
+        herestrings = _extract_herestrings(host_cmd)
+        if heredocs or herestrings:
+            if depth >= 3:
+                return "Nested shell script or heredoc is too deep for the guard to inspect safely."
+            for body, _ in heredocs:
+                r = shell_check(root, body, cwd=cwd, depth=depth + 1)
+                if r:
+                    return r
+            for hs in herestrings:
+                r = shell_check(root, hs, cwd=cwd, depth=depth + 1)
+                if r:
+                    return r
+        # Refuse piping arbitrary stdout into a bare stdin-reading shell interpreter (`echo "..." | bash`, `printf ... | sh`)
+        masked_pipe = mask_quotes(host_cmd)
+        for pipeline in re.split(r"(?:&&|\|\||[;\n])", masked_pipe):
+            if re.search(r"(?<!\|)\|(?!\|)", pipeline) and "<<H" not in pipeline:
+                for h, a_list, raw_h in segments(pipeline):
+                    if _bare_stdin_shell(h, a_list):
+                        return (f"Piping commands into `{raw_h}` hides what will run. Write the commands directly "
+                                "so the guard can inspect them.")
     if box_strict:
         extra = cfg.get("box_host_allow")
         return box_host_check(host_cmd, extra if isinstance(extra, list) else (), root)
@@ -2837,7 +3083,7 @@ def lw_commands(cmd, depth=0):
     words = lw_words(cleaned)
     if words is None:
         return None
-    out, cur = [], []
+    out, cur, has_shell_prog = [], [], [False]
 
     def finish_cmd(cwords):
         if not cwords:
@@ -2880,7 +3126,8 @@ def lw_commands(cmd, depth=0):
                 scripts.append(" ".join(rest))
         elif prog in ("watch", "parallel"):
             scripts.extend(a for a in rest if not a.startswith("-"))
-        elif prog in ("sh", "bash", "zsh", "dash", "ksh", "cmd", "pwsh", "powershell"):
+        elif prog in SHELL_INTERP_HEADS:
+            has_shell_prog[0] = True
             for idx, a in enumerate(rest[:-1]):
                 if re.fullmatch(r"(?i)(?:-[a-z]*c|-command|/c)", a):
                     scripts.append(rest[idx + 1])
@@ -2905,6 +3152,18 @@ def lw_commands(cmd, depth=0):
         if inner is None:
             return None
         out.extend(inner)
+    # If any command invokes a shell interpreter, also inspect heredoc and here-string bodies for outside writes
+    if has_shell_prog[0]:
+        for body, _ in _extract_heredocs(cmd):
+            inner = lw_commands(body, depth + 1)
+            if inner is None:
+                return None
+            out.extend(inner)
+        for hs in _extract_herestrings(cmd):
+            inner = lw_commands(hs, depth + 1)
+            if inner is None:
+                return None
+            out.extend(inner)
     return out
 
 
@@ -5018,13 +5277,67 @@ def trust_repo_id(root):
 _SENSITIVE_LOCAL_ALLOW_RE = re.compile(
     r"(?i)factory\.py|box\.sh|gate\.sh|device\.sh|adb\.sh|web\.sh|hook\.sh|launch-leader\.sh|selftest\.sh"
     r"|\.githooks|\.husky|\.claude|\.factory|FACTORY_UNLOCK|GATE_ALLOW_SUPPRESSION|--no-verify|push\s+(?:--force|-f)")
-_BROAD_LOCAL_ALLOW_RE = re.compile(
-    r"^(?:Bash|PowerShell)(?:\(\s*\*\s*\))?$|^Bash\(\s*(?:bash|sh|zsh|dash|ksh|python3?|py|env|sudo|cmd|pwsh|powershell)\s*\*?\s*\)$", re.I)
+_RISKY_LOCAL_PROGS = {
+    "bash", "sh", "zsh", "dash", "ksh", "python", "python3", "py", "node", "perl", "ruby", "php",
+    "pwsh", "powershell", "cmd", "eval", "exec", "env", "sudo", "xargs", "nohup", "timeout",
+    "curl", "wget", "nc", "ncat", "netcat", "ssh", "scp", "sftp", "rsync", "ftp", "telnet", "gh",
+    "docker", "podman", "kubectl", "nerdctl", "colima", "lima",
+    "rm", "chmod", "chown", "ln", "dd", "mklink", "reg", "sc", "netsh",
+}
+_RISKY_LOCAL_GIT_SUBS = {
+    "reset", "push", "clean", "checkout", "switch", "rebase", "merge", "cherry-pick",
+    "config", "remote", "filter-repo", "submodule", "worktree",
+}
+
+
+def _is_safe_narrow_local_allow(rule):
+    """True only for exact, non-wildcard, non-risky UI `permissions.allow` clicks (e.g. `Bash(pytest tests/a.py)` or
+    `Skill(factory-spec)`). Any wildcard (`*`, `?`), shell chaining/redirects, interpreter, network/container tool,
+    destructive git verb, kit path, Write/Edit outside `.tasks/**`, or unknown tool stays in the trust hash."""
+    if not isinstance(rule, str):
+        return False
+    r = rule.strip()
+    if r in ("Edit(.tasks/**)", "Write(.tasks/**)"):
+        return True
+    if r.startswith(("Edit(", "Write(", "NotebookEdit(")):
+        return False
+    if r.startswith(("Read(", "Glob(", "Grep(", "Skill(")) and r.endswith(")") and "*" not in r and "?" not in r:
+        return not _SENSITIVE_LOCAL_ALLOW_RE.search(r)
+    if r.startswith("Bash(") and r.endswith(")"):
+        inner = r[5:-1].strip()
+        if not inner or "*" in inner or "?" in inner or any(ch in inner for ch in (">", ";", "|", "&", "`")) or "$(" in inner:
+            return False
+        if _SENSITIVE_LOCAL_ALLOW_RE.search(inner):
+            return False
+        toks = inner.split()
+        i = 0
+        while i < len(toks) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", toks[i]):
+            i += 1
+        if i >= len(toks):
+            return False
+        head = re.sub(r"\.exe$", "", toks[i].strip("'\"").replace("\\", "/").rsplit("/", 1)[-1].lower())
+        if head in _RISKY_LOCAL_PROGS:
+            return False
+        if head == "git":
+            j = i + 1
+            while j < len(toks):
+                t = toks[j].strip("'\"")
+                if t in ("-C", "-c", "--git-dir", "--work-tree"):
+                    j += 2
+                    continue
+                if t.startswith("-"):
+                    j += 1
+                    continue
+                if t.lower() in _RISKY_LOCAL_GIT_SUBS:
+                    return False
+                break
+        return True
+    return False
 
 
 def settings_local_trust_hash(path):
-    """Trust hash for `.claude/settings.local.json`: covers hooks, env, mcpServers, permission modes, and any dangerous
-    or kit-touching permission rule, while ignoring narrow user-clicked UI `permissions.allow` rules and `dirs set`
+    """Trust hash for `.claude/settings.local.json`: covers hooks, env, mcpServers, permission modes, and any wildcard,
+    risky, or kit-touching permission rule, while ignoring narrow exact UI `permissions.allow` clicks and `dirs set`
     `Edit(//...)` deny rules so routine UI clicks don't trigger mid-build trust halts."""
     import hashlib
     d = load_json(path)
@@ -5035,16 +5348,7 @@ def settings_local_trust_hash(path):
     if isinstance(perms_raw, dict):
         perms = dict(perms_raw)
         if isinstance(perms.get("allow"), list):
-            kept_allow = []
-            for r in perms["allow"]:
-                if not isinstance(r, str):
-                    kept_allow.append(r)
-                    continue
-                if r.startswith(("Edit(", "Write(", "NotebookEdit(")):
-                    if r not in ("Edit(.tasks/**)", "Write(.tasks/**)"):
-                        kept_allow.append(r)
-                elif _BROAD_LOCAL_ALLOW_RE.match(r) or _SENSITIVE_LOCAL_ALLOW_RE.search(r):
-                    kept_allow.append(r)
+            kept_allow = [r for r in perms["allow"] if not _is_safe_narrow_local_allow(r)]
             if kept_allow:
                 perms["allow"] = kept_allow
             else:

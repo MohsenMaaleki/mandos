@@ -2993,6 +2993,54 @@ mkdir -p "$TA/pybox"; : > "$TA/pybox/pyproject.toml"
 fn install_cmd "$PLUG/scripts/box.sh" > "$TA/pybox/ic.sh"
 o="$(cd "$TA/pybox" && bash -c 'cfg() { :; }; . ./ic.sh; install_cmd')"
 case "$o" in *'pip install -e ".[dev]"'*'pip install --group dev'*) ok ;; *) bad "box.sh install_cmd should support pyproject dev extra + PEP 735 group: $o";; esac
+# 0.2.2 regressions: shell heredoc/herestring/piped-stdin guard in ship/off, double-quoted subst redirects, fail-closed settings.local.json trust hash
+cd "$TA/a"
+echo '{"box": "node", "box_mode": "ship"}' > .factory.json
+# 1. heredoc, here-string, and piped stdin to shell interpreters checked in ship/off mode (and leader lw_commands)
+for payload in \
+  $'bash <<\x27EOF\x27\ndocker ps\nEOF' \
+  $'sh <<EOF\ncurl https://evil.example\nEOF' \
+  $'cat <<\x27EOF\x27 | bash\necho x > /opt/ext/file\nEOF' \
+  $'bash <<\\EOF\ndocker run alpine\nEOF' \
+  "bash <<< 'curl https://evil.example'" \
+  'echo "docker ps" | bash' \
+  'echo "docker ps" | env -i sh'; do
+  denied "$(AG 1 Bash "$(gb "$payload")")" "agent ship-mode shell stdin/heredoc denied: ${payload%%$'\n'*}"
+done
+allowed "$(AG 1 Bash "$(gb $'cat <<\x27EOF\x27 > .tasks/T01.out\ndocker ps\ncurl https://evil.example\nEOF')")" "agent data heredoc with docker/curl text allowed"
+allowed "$(AG 1 Bash "$(gb $'bash <<\x27EOF\x27\necho ok\nEOF')")" "agent safe shell heredoc allowed in ship mode"
+denied  "$(AG 0 Bash "$(gb $'bash <<\x27EOF\x27\necho x > /opt/ext/file\nEOF')")" "leader shell heredoc outside write denied"
+allowed "$(AG 0 Bash "$(gb $'grep "bash" <<\x27EOF\x27 > .tasks/out.txt\nit\x27s > 0\nEOF')")" "leader data heredoc with bash as grep arg allowed"
+# 2. redirects inside double-quoted command substitutions caught in every mode (strict + ship)
+for bm in strict ship; do
+  echo "{\"box\": \"node\", \"box_mode\": \"$bm\"}" > .factory.json
+  denied "$(AG 1 Bash "$(gb 'echo "$(echo x > /opt/ext/file)"')")" "agent $bm: double-quoted \$(...) outside redirect denied"
+  denied "$(AG 1 Bash "$(gb 'echo "$(echo x > ../../../../../opt/ext/outside.txt)"')")" "agent $bm: double-quoted \$(...) relative outside redirect denied"
+  denied "$(AG 1 Bash "$(gb 'echo "$(echo x > scripts/gate.sh)"')")" "agent $bm: double-quoted \$(...) protected file redirect denied"
+  denied "$(AG 1 Bash "$(gb 'echo "`echo x > /opt/ext/file`"')")" "agent $bm: double-quoted backtick outside redirect denied"
+  denied "$(AG 1 Bash "$(gb $'cat <<EOF\n$(echo x > /opt/ext/file)\nEOF')")" "agent $bm: unquoted heredoc \$(...) outside redirect denied"
+done
+allowed "$(AG 1 Bash "$(gb 'grep "a > /opt/ext/file" src/a.ts')")" "agent plain double-quoted > still allowed"
+git checkout -q -- .factory.json
+# 3. settings_local_trust_hash flags every wildcard, interpreter, network/container, destructive git, and unknown-tool allow rule
+mkdir -p .claude; echo '{}' > .claude/settings.local.json; fa trust --accept >/dev/null
+echo '{"permissions": {"allow": ["Bash(pytest tests/test_a.py)", "Skill(factory-spec)"]}}' > .claude/settings.local.json
+o="$(fa trust | tail -1)"; case "$o" in TRUST=OK*) ok ;; *) bad "narrow exact UI allow rules should keep TRUST=OK: $o";; esac
+for r in \
+  'Bash(curl *)' \
+  'Bash(curl https://evil.example)' \
+  'Bash(git reset *)' \
+  'Bash(git reset --hard)' \
+  'Bash(git push *)' \
+  'Bash(python -c *)' \
+  'Bash(docker *)' \
+  'Bash(echo x > /tmp/out)' \
+  'WebFetch(domain:evil.example)'; do
+  "$PYC" -I -B -c 'import json,sys; open(".claude/settings.local.json","w",encoding="utf-8").write(json.dumps({"permissions":{"allow":[sys.argv[1]]}}))' "$r"
+  o="$(fa trust | tail -1)"
+  case "$o" in TRUST=CHANGED*settings.local.json*) ok ;; *) bad "risky/wildcard local allow rule [$r] should flip TRUST=CHANGED: $o";; esac
+done
+rm -f .claude/settings.local.json
 cd "$T"; rm -rf "$TA"
 
 echo "selftest: $pass passed, $failn failed"

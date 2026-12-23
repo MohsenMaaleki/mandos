@@ -2,6 +2,14 @@
 
 All notable changes to **mandos** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.2.2 (2026-12-23)
+
+- **Guard security hardening (`scripts/factory.py`):**
+  - **Shell interpreter heredocs, here-strings, and piped stdin (`shell_check` & `lw_commands`):** In every `"box_mode"` (including `"ship"` and `"off"`), heredoc (`<<EOF`, `<<'EOF'`, `<<\EOF`, `<<-EOF`, FIFO multiple heredocs) and here-string (`<<<`) bodies fed to a shell interpreter (`bash`, `sh`, `zsh`, `dash`, `ksh`, `pwsh`, `powershell`, `cmd`) — directly, via wrappers (`env`, `timeout`), or in a pipeline (`cat <<'EOF' | bash`) — are now recursively inspected by `shell_check()` and leader `lw_commands()`. Piping non-heredoc stdout directly into a bare stdin-reading shell interpreter (`echo "..." | bash`, `printf ... | env -i sh`) is refused for agents, while data heredocs (`cat <<'EOF' > .tasks/...`, `grep "bash" <<'EOF'`) remain allowed.
+  - **Redirects inside double-quoted command substitutions (`_unquoted_redirects`):** Now recurses into `$(...)` and backtick substitutions inside double quotes and unquoted heredocs, catching `"$(echo x > /outside)"` and ``"`echo x > ../outside`"`` in every box mode while still allowing plain double-quoted strings like `grep "a > /etc/passwd"`.
+  - **Fail-closed local settings trust hash (`settings_local_trust_hash`):** Replaced blocklist matching with `_is_safe_narrow_local_allow()` so **every** wildcard (`*`, `?`), shell chaining/redirect, interpreter (`python`, `bash`, `node`, ...), network/container tool (`curl`, `wget`, `docker`, `ssh`, ...), destructive git verb (`git reset`, `git push`, `git clean`, ...), or unknown tool rule in `.claude/settings.local.json` triggers `TRUST=CHANGED`, while plain exact UI clicks (e.g. `Bash(pytest tests/test_a.py)`, `Skill(factory-spec)`) and `dirs set` deny rules remain churn-free.
+- **Docs:** Added a Windows Docker-vs-host guidance note to `README.md` and `docs/guide.md` explaining when `"box_mode": "strict"` (WSL2 `ext4` volume) outperforms `"ship"` on Windows NTFS.
+
 ## 0.2.1 (2026-12-22)
 
 - **Consistent `"box_mode"` support across scripts & docs:**

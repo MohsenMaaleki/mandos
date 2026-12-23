@@ -106,9 +106,11 @@ Choose how much container isolation you want in `.factory.json` — no forced Do
 
 | `"box_mode"` | What runs where | Best for |
 |---|---|---|
-| **`"ship"`** *(recommended)* | Fast per-task & `--red` gates run natively on your machine; Docker isolates package installs, audits, live probes, and final `--full` ship checks | Everyday solo & trusted-team repos |
-| **`"strict"`** *(default with `"box"`)* | Every task gate and agent project command runs inside an offline, read-only, non-root Docker container | Untrusted code or strict host lockdown |
+| **`"ship"`** *(recommended on macOS/Linux)* | Fast per-task & `--red` gates run natively on your machine; Docker isolates package installs, audits, live probes, and final `--full` ship checks | Everyday solo & trusted-team repos on macOS/Linux, or lightweight suites on Windows |
+| **`"strict"`** *(default with `"box"`)* | Every task gate and agent project command runs inside an offline, read-only, non-root Docker container | Untrusted code, strict host lockdown, or heavy Node/Python suites on Windows (Docker's WSL2 `ext4` volume skips NTFS & Windows Defender scans and is often ~2× faster than host) |
 | **`"off"`** | 100% host-native (no Docker required); git hooks, `Owns:` scope, signed stamps, and CI still enforce every rule | Repos where Docker isn't practical (game engines, native toolchains) |
+
+> **Windows tip:** For large `node_modules` / `pytest-xdist` repos on Windows, measure both modes with `python scripts/factory.py telemetry` — Docker's Linux volume (`"strict"`) frequently beats Windows host (`"ship"`) by ~2× because it avoids NTFS small-file overhead and Defender real-time scans while giving stronger isolation.
 
 ### Works with any coding agent
 
@@ -210,11 +212,11 @@ Start with [`docs/guide.md`](docs/guide.md), or jump straight to a topic:
 
 ## Testing status & Roadmap
 
-- **Verified end-to-end:** **Claude Code** (daily use on Windows + Docker + web/mobile), **Antigravity / Gemini** (core install, Docker box, `--red`, adversarial gates, clean export), and **Linux CI** (Python 3.9 & 3.12 + Docker, **1,482 self-tests passing**).
+- **Verified end-to-end:** **Claude Code** (daily use on Windows + Docker + web/mobile), **Antigravity / Gemini** (core install, Docker box, `--red`, adversarial gates, clean export), and **Linux CI** (Python 3.9 & 3.12 + Docker, **1,500+ self-tests passing**).
 - **Still to test live:** **Codex CLI**, **Cursor**, and **macOS** live Docker runs.
 - **Next on the roadmap:** Progressive 3-level adoption (*Safety Net → Structured Delivery → Full Factory*), package cooldown defaults, optional OS/microVM sandboxes alongside Docker, and deeper non-Claude adapters.
 
 ---
 
-**Status:** `0.2.0` — used daily, actively evolving (see [CHANGELOG.md](CHANGELOG.md)).  
+**Status:** `0.2.2` — used daily, actively evolving (see [CHANGELOG.md](CHANGELOG.md)).  
 **License:** MIT — see [LICENSE](LICENSE).
