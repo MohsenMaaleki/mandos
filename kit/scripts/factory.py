@@ -7886,9 +7886,11 @@ def review_cap_block(root, ti):
     name = m.group(1)
     rkind = kind_map[sub]
     _sync_disk_reviews(root, name)
-    cap, rounds = cfg_int(root, "max_review_rounds", 2), review_rounds(root, name, kind=rkind)
+    is_recheck = bool(re.search(r"\bre-check\b", prompt, re.I))
+    cap = cfg_int(root, "max_review_rounds", 2)
+    rounds = review_rounds(root, name) if is_recheck else review_rounds(root, name, kind=rkind)
     if cap and rounds >= cap and review_forced_round(root, name) < rounds:
-        return (f"REVIEW=CAP_REACHED name={name} kind={rkind} rounds={rounds} cap={cap}: {rounds} {sub} rounds already asked for changes, "
+        return (f"REVIEW=CAP_REACHED name={name} kind={rkind} rounds={rounds} cap={cap}: {rounds} review rounds already asked for changes, "
                 f"so no further {sub} review or re-check may start. Escalate to the human (`decisions add` or `findings add`), "
                 f"or run `python scripts/factory.py review-pack {name} --force` only on their word.")
     return None
@@ -7923,19 +7925,31 @@ def _sync_disk_reviews(root, name):
     on disk with a valid `VERDICT:` line so `review-status`, `check-commit`, and `review-waive` enforce them everywhere."""
     if not NAME_OK.match(name or ""):
         return
-    existing = {}
-    for row in _review_rows(root, name):
-        existing[row[1]] = row
+    is_task = bool(ID_RE.fullmatch(name))
+    cur_feat = state_feature(root)[0] if is_task else ""
+    all_raw = _review_rows(root)
+    existing = {row[1]: row for row in _review_rows(root, name)}
+    state_p = root / ".tasks" / "STATE.md"
+    try:
+        state_ns = state_p.stat().st_mtime_ns if state_p.is_file() else 0
+    except OSError:
+        state_ns = 0
     for kind in ("review", "sec", "ui"):
         rel = f".tasks/{name}.{kind}.md"
         fp = root / rel
         if not fp.is_file() or not _no_symlink_under(root, fp):
             continue
+        prev = existing.get(rel)
+        if prev is None and cur_feat and any(r[1] == rel and r[4] and r[4] != cur_feat for r in all_raw):
+            try:
+                if state_ns and fp.stat().st_mtime_ns <= state_ns:
+                    continue
+            except OSError:
+                continue
         fm = last_file_verdict(read(fp))
         verdict = MAPPED.get(fm.group(1)) if fm else None
         if not verdict:
             continue
-        prev = existing.get(rel)
         if prev is None or (prev[2] == "CHANGES" and verdict == "APPROVE"):
             try:
                 review_note(root, rel, verdict)

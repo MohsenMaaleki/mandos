@@ -350,17 +350,14 @@ box_unstale() {  # box_unstale <lock> <pid it held, or empty>: move a dead lock 
   if [ "$(cat "$s/pid" 2>/dev/null)" = "$2" ]; then rm -rf "$s"; elif [ ! -e "$l" ] && mv "$s" "$l" 2>/dev/null; then :; else rm -rf "$s"; fi
 }
 box_lock() {  # one box run at a time per checkout (each one re-fills /work); a lock whose process is gone is taken over
-  local l="$(git rev-parse --git-dir)/factory-box.lock" waited=0 pid pns pnum myns nopid=0
+  local l="$(git rev-parse --git-dir)/factory-box.lock" waited=0 pid pns myns nopid=0
   myns="$(uname -s 2>/dev/null || echo posix)"
   until mkdir "$l" 2>/dev/null; do
     pid="$(cat "$l/pid" 2>/dev/null)"
     if [ -n "$pid" ]; then
       nopid=0
-      case "$pid" in
-        *:*) pns="${pid%%:*}"; pnum="${pid#*:}";;
-        *)   pns="$myns"; pnum="$pid";;
-      esac
-      if [ "$pns" = "$myns" ] && ! kill -0 "$pnum" 2>/dev/null; then box_unstale "$l" "$pid"; continue; fi
+      pns="$(cat "$l/os" 2>/dev/null)"
+      if { [ -z "$pns" ] || [ "$pns" = "$myns" ]; } && ! kill -0 "$pid" 2>/dev/null; then box_unstale "$l" "$pid"; continue; fi
     else  # just made, its pid not written yet; still without one after 6s: its owner died in between
       nopid=$((nopid + 2)); if [ $nopid -gt 6 ]; then box_unstale "$l" ""; nopid=0; continue; fi
     fi
@@ -368,7 +365,7 @@ box_lock() {  # one box run at a time per checkout (each one re-fills /work); a 
     waited=$((waited + 2)); [ $waited -gt $((TMO * 60 + 120)) ] && err "another box run in this checkout did not finish (lock $l)"
     sleep 2
   done
-  echo "$myns:$$" > "$l/pid.$$" && mv -f "$l/pid.$$" "$l/pid"; BOX_LOCK="$l"; BOX_WAIT_S=$waited
+  echo "$myns" > "$l/os" && echo "$$" > "$l/pid.$$" && mv -f "$l/pid.$$" "$l/pid"; BOX_LOCK="$l"; BOX_WAIT_S=$waited
 }
 on_exit() {  # one exit handler for everything a run set up: the box lock, a probe's services and network
   [ -n "${BOX_LOCK:-}" ] && rm -rf "$BOX_LOCK"

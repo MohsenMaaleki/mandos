@@ -3280,10 +3280,18 @@ done
 printf 'feat: x\n\nSigned-off-by: Claudette <claudette@users.noreply.github.com>\n' > .tasks/m
 bash .githooks/commit-msg .tasks/m >/dev/null 2>&1 && ok || bad "commit-msg refused human claudette@users.noreply.github.com"
 rm -f .tasks/m
-printf '# g\n' > GEMINI.md && git add -A && FACTORY_UNLOCK=1 git commit -qnm "chore: agy files"
-fa export "$TA/exp_agy" --mode snapshot >/dev/null
-[ $? = 0 ] && [ ! -e "$TA/exp_agy/GEMINI.md" ] && [ ! -e "$TA/exp_agy/.agents" ] && ok || bad "export snapshot should strip GEMINI.md and .agents/"
-rm -rf "$TA/exp_agy" "$TA/exp_agy.export.txt" GEMINI.md .agents AGENTS.md
+mkdir -p "$TA/agy_src/src" "$TA/agy_src/.agents/skills/factory-spec" "$TA/agy_src/.agent" "$TA/agy_src/.gemini"
+( cd "$TA/agy_src" && git init -q -b main && git config user.email t@t && git config user.name t \
+  && printf '{}\n' > .factory.json && printf 'export const ok = 1;\n' > src/index.js \
+  && printf '# g\n' > GEMINI.md && printf '# a\n' > AGENTS.md \
+  && printf '{}\n' > .agents/hooks.json && printf '# s\n' > .agents/skills/factory-spec/SKILL.md \
+  && printf '# l\n' > .agent/note.md && printf '{}\n' > .gemini/settings.json \
+  && git add -A && git commit -qnm "feat: app with agy config" \
+  && "$PYC" -I -B "$PLUGW/scripts/factory.py" export "$TAW/exp_agy" --mode snapshot >/dev/null )
+[ $? = 0 ] && [ -f "$TA/exp_agy/src/index.js" ] && [ ! -e "$TA/exp_agy/GEMINI.md" ] && [ ! -e "$TA/exp_agy/AGENTS.md" ] \
+  && [ ! -e "$TA/exp_agy/.agents" ] && [ ! -e "$TA/exp_agy/.agent" ] && [ ! -e "$TA/exp_agy/.gemini" ] \
+  && ok || bad "export snapshot should strip GEMINI.md, AGENTS.md, .agents/, .agent/, and .gemini/"
+rm -rf "$TA/agy_src" "$TA/exp_agy" "$TA/exp_agy.export.txt" .agents AGENTS.md
 git add -A && FACTORY_UNLOCK=1 git commit -qnm "chore: clean agy files"
 # 4. cross-harness review enforcement without SubagentHandback + per-kind review_cap_block + utf-8 commit subjects
 rm -f .tasks/reviews.log .tasks/T01.review.md .tasks/T01.ui.md .tasks/T01.pack.md

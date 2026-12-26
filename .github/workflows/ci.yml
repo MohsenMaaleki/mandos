@@ -13,12 +13,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Kit files match the manifest
-        run: python3 kit/scripts/factory.py manifest --check
+        run: python3 -I -B kit/scripts/factory.py manifest --check
       - name: Template workflow is valid YAML
-        run: python3 -c "import sys, yaml; yaml.safe_load(open('kit/.github/workflows/factory-gate.yml'))"
+        run: python3 -I -B -c "import sys, yaml; yaml.safe_load(open('kit/.github/workflows/factory-gate.yml'))"
       - name: Skills, agents, and factory.py pass strict YAML and Python 3.9 AST checks
         run: |
-          python3 -c '
+          python3 -I -B -c '
           import ast, pathlib, re, sys, yaml
           sys.path.insert(0, "kit/scripts")
           import factory
@@ -38,7 +38,7 @@ jobs:
                   assert "$0" not in pt and "$ARGUMENTS" not in pt, f"unexpanded placeholder in {p}"
           '
       - name: The mods' manifests and the marketplace file are valid JSON
-        run: python3 -c "import json; [json.load(open(f)) for f in ('.claude-plugin/marketplace.json', 'mods/question-timeout/.claude-plugin/plugin.json', 'mods/question-timeout/hooks/hooks.json', 'mods/next-step/.claude-plugin/plugin.json', 'mods/next-step/hooks/hooks.json')]"
+        run: python3 -I -B -c "import json; [json.load(open(f)) for f in ('.claude-plugin/marketplace.json', 'mods/question-timeout/.claude-plugin/plugin.json', 'mods/question-timeout/hooks/hooks.json', 'mods/next-step/.claude-plugin/plugin.json', 'mods/next-step/hooks/hooks.json')]"
       - name: Nothing personal (the word list is a repository secret, never in the repo)
         env:
           DENYLIST: ${{ secrets.MANDOS_DENYLIST }}
