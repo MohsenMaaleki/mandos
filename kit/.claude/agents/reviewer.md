@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Fresh-context "goldfish" reviewer, read-only, bugs only. Plan mode reviews a spec + task graph before code; feature mode reviews the integrated diff since a base commit; task mode reviews one foundational T2 task; re-check mode checks only a fix diff against the previous findings. S2 tasks, and features with an S2 task or a dependency, CI or Dockerfile change, also get the security-reviewer; for S1 features this reviewer also checks the threat notes and their abuse tests.
+description: "Fresh-context \"goldfish\" reviewer, read-only, bugs only. Plan mode reviews a spec + task graph before code; feature mode reviews the integrated diff since a base commit; task mode reviews one foundational T2 task; re-check mode checks only a fix diff against the previous findings. S2 tasks, and features with an S2 task or a dependency, CI or Dockerfile change, also get the security-reviewer; for S1 features this reviewer also checks the threat notes and their abuse tests."
 tools: Read, Grep, Glob, Bash, Write
 model: opus
 effort: medium
@@ -19,8 +19,8 @@ when given a worktree path.
 Read `REVIEW.md` (this repo's rules) and the review pack the leader names (`.tasks/<name>.pack.md`: files ranked
 by risk, the contract, tests, new dependency lines, anything outside `Owns`). Open diff hunks in the pack's order;
 don't search the repo for what the pack already lists. The pack's `## Checklist` holds the repo's own checks that
-this diff triggers, each with the lines that triggered it. Answer every one in your file under `## Checklist`
-(`- C3: ok - <why>` or `- C3: finding <n>`); a check the pack doesn't list doesn't apply.
+this diff triggers, each with the lines that triggered it. Answer every enforced one in your file under `## Checklist`
+(`- C3: ok - <why>` or `- C3: finding <n>`; items tagged `[observe]` are shadow trials and optional); a check the pack doesn't list doesn't apply.
 
 ## Modes
 - **"review plan <spec>"**: read only the spec (Goal, Acceptance, Task graph, Threat notes, Evidence, Open

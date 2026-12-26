@@ -323,7 +323,7 @@ if [ $COUNTED -eq 1 ]; then
 fi
 
 # Leader-owned files must not differ from HEAD (an agent "fixing" the gate to go green).
-PROTECTED=".githooks .husky .factory .impeccable .factory.local.json scripts/gate.sh scripts/gate.cmd scripts/gate.full.cmd scripts/gate.deps.cmd scripts/gate.model.cmd scripts/verify.cmd scripts/box.sh scripts/box scripts/factory.py scripts/hook.sh scripts/adb.sh scripts/device.sh scripts/web.sh scripts/launch-leader.sh .gitignore .gitattributes :(glob)**/.gitattributes .claude .mcp.json .github .factory.json .semgrepignore .gitleaksignore .gitleaks.toml semgrep.yml .semgrep.yml .semgrep.yaml .semgrep .pre-commit-config.yaml osv-scanner.toml CLAUDE.md CLAUDE.local.md AGENTS.md .cursorrules REVIEW.md :(glob)**/CLAUDE.md :(glob)**/CLAUDE.local.md :(glob)**/AGENTS.md :(glob)**/.cursorrules :(glob)**/.factory.json .vscode/settings.json .vscode/tasks.json scripts/selftest.sh"
+PROTECTED=".githooks .husky .factory .impeccable .factory.local.json scripts/gate.sh scripts/gate.cmd scripts/gate.full.cmd scripts/gate.deps.cmd scripts/gate.model.cmd scripts/verify.cmd scripts/box.sh scripts/box scripts/factory.py scripts/hook.sh scripts/adb.sh scripts/device.sh scripts/web.sh scripts/launch-leader.sh .gitignore .gitattributes :(glob)**/.gitattributes .claude .agents .agent .gemini .mcp.json .github .factory.json .semgrepignore .gitleaksignore .gitleaks.toml semgrep.yml .semgrep.yml .semgrep.yaml .semgrep .pre-commit-config.yaml osv-scanner.toml CLAUDE.md CLAUDE.local.md AGENTS.md GEMINI.md .cursorrules REVIEW.md :(glob)**/CLAUDE.md :(glob)**/CLAUDE.local.md :(glob)**/AGENTS.md :(glob)**/GEMINI.md :(glob)**/.cursorrules :(glob)**/.factory.json .vscode/settings.json .vscode/tasks.json scripts/selftest.sh"
 # (docs/specs/ is the leader's too, but the leader edits specs all the time: the guard refuses an agent's write there, and the
 # gate doesn't make every spec edit a protected commit.)
 if [ "${FACTORY_UNLOCK:-0}" != "1" ]; then
@@ -365,7 +365,7 @@ fi
 
 # Scanner suppressions in the staged diff need the leader's explicit triage.
 if [ "${GATE_ALLOW_SUPPRESSION:-0}" != "1" ]; then
-  SUPP="$(git diff --cached -U0 --text --no-ext-diff --no-textconv -- . ':(exclude)*.md' ':(exclude).githooks' ':(exclude).husky' ':(exclude).claude' ':(exclude)scripts/gate.sh' ':(exclude)scripts/gate.cmd' ':(exclude)scripts/gate.full.cmd' ':(exclude)scripts/gate.deps.cmd' ':(exclude)scripts/box.sh' ':(exclude).github' ':(exclude)docs' 2>/dev/null | grep -E '^\+' | grep -Ev '^\+\+\+' | grep -iE '(#|//|/\*|<!--|--)[[:space:]]*(nosem\b|nosemgrep|nosec\b|noqa:[[:space:]]*[SB][0-9]|ruff:[[:space:]]*noqa|gitleaks:allow|semgrep-ignore|bandit:[[:space:]]*skip|eslint-disable([[:space:]]*\*/|[[:space:]]*$|.*(security|no-eval|no-implied-eval|no-new-func))|pragma[[:space:]]+warning[[:space:]]+disable[[:space:]]+(SCS|CA[35])|@SuppressWarnings\("security)' | head -5)"
+  SUPP="$(git diff --cached -U0 --text --no-ext-diff --no-textconv -- . ':(exclude)*.md' ':(exclude).githooks' ':(exclude).husky' ':(exclude).claude' ':(exclude).agents' ':(exclude).agent' ':(exclude).gemini' ':(exclude)scripts/gate.sh' ':(exclude)scripts/gate.cmd' ':(exclude)scripts/gate.full.cmd' ':(exclude)scripts/gate.deps.cmd' ':(exclude)scripts/box.sh' ':(exclude).github' ':(exclude)docs' 2>/dev/null | grep -E '^\+' | grep -Ev '^\+\+\+' | grep -iE '(#|//|/\*|<!--|--)[[:space:]]*(nosem\b|nosemgrep|nosec\b|noqa:[[:space:]]*[SB][0-9]|ruff:[[:space:]]*noqa|gitleaks:allow|semgrep-ignore|bandit:[[:space:]]*skip|eslint-disable([[:space:]]*\*/|[[:space:]]*$|.*(security|no-eval|no-implied-eval|no-new-func))|pragma[[:space:]]+warning[[:space:]]+disable[[:space:]]+(SCS|CA[35])|@SuppressWarnings\("security)' | head -5)"
   [ -z "$SUPP" ] || { echo "$SUPP"; fail "GATE=ERROR mode=$MODE task=$ID rc=3 class=suppression log=$LOG"; }
 fi
 
@@ -373,9 +373,10 @@ fi
 # Off with "escape_check": false in .factory.json. .factory/escape-allow.txt (protected: the human commits it) holds
 # regexes matched against "<path>: <added line>" for the few that are right. Uses no attempt: nothing was tested yet.
 if [ "$(cfg escape_check)" != false ]; then
-  ESC="$(git diff --cached -U0 --text --no-ext-diff --no-textconv -- . ':(exclude)*.md' ':(exclude)*.json' ':(exclude)*.y*ml' ':(exclude)*.lock' ':(exclude)*.d.ts' \
+  ESC="$(git diff --cached --src-prefix=a/ --dst-prefix=b/ -U0 --text --no-ext-diff --no-textconv -- . ':(exclude)*.md' ':(exclude)*.json' ':(exclude)*.y*ml' ':(exclude)*.lock' ':(exclude)*.d.ts' \
       ':(exclude)*.test.*' ':(exclude)*.spec.*' ':(exclude)*_test.*' ':(exclude)*__tests__*' ':(exclude)*__mocks__*' ':(exclude)test/*' ':(exclude)tests/*' \
       ':(exclude)*/test/*' ':(exclude)*/tests/*' ':(exclude)e2e/*' ':(exclude)*/e2e/*' ':(exclude).githooks' ':(exclude).husky' ':(exclude).claude' \
+      ':(exclude).agents' ':(exclude).agent' ':(exclude).gemini' \
       ':(exclude).github' ':(exclude).factory' ':(exclude)scripts/gate.sh' ':(exclude)scripts/selftest.sh' ':(exclude)scripts/factory.py' ':(exclude)docs' \
       ':(exclude)*_generated*' ':(exclude)*.generated.*' ':(exclude)*/generated/*' 2>/dev/null \
     | awk '/^\+\+\+ /{f=substr($0,7); next} /^\+/{print f ": " substr($0,2)}' \

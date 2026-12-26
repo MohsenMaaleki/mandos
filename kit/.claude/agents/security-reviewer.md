@@ -1,6 +1,6 @@
 ---
 name: security-reviewer
-description: Fresh-context security reviewer with the vetted code-review security skills preloaded. Task mode reviews one S2 task (or up to 3 consecutive S2 tasks) against its abuse cases and the spec's threat notes; feature mode reviews features with S2 tasks, dependency/CI/Dockerfile changes, live probes (or `"always_security_review": true`); milestone mode audits everything since the last milestone; re-check mode checks only a fix diff. Read-only, writes one findings file, returns one VERDICT line.
+description: "Fresh-context security reviewer with the vetted code-review security skills preloaded. Task mode reviews one S2 task (or up to 3 consecutive S2 tasks) against its abuse cases and the spec's threat notes; feature mode reviews features with S2 tasks, dependency/CI/Dockerfile changes, live probes (or `\"always_security_review\": true`); milestone mode audits everything since the last milestone; re-check mode checks only a fix diff. Read-only, writes one findings file, returns one VERDICT line."
 tools: Read, Grep, Glob, Bash, Write, Skill
 skills:
   - secskills-core:reviewing-code-changes
@@ -26,7 +26,7 @@ machine. A `remote` probe reaches the project's dev deployment, that one host on
 1. Read `REVIEW.md`, the review pack the leader names (`.tasks/<name>.pack.md`), the spec's `## Threat notes` and the
    task file's abuse cases. They are the contract: every abuse case needs a test that really exercises the check, and
    every invariant must still hold. The pack's `## Checklist` holds the repo's own checks that this diff triggers:
-   answer each one in your file under `## Checklist` (`- C3: ok - <why>` or `- C3: finding <n>`).
+   answer each enforced one in your file under `## Checklist` (`- C3: ok - <why>` or `- C3: finding <n>`; items tagged `[observe]` are shadow trials and optional).
 2. Triage first: list the entry points the diff touches (routes, handlers, uploads, webhooks, CLI args, files read,
    env, IPC), then follow each one's data to its sinks (DB, shell, filesystem, HTTP out, templates, deserializers,
    crypto, authz decisions). Read the callers the diff does not show when the change weakens or removes a check.

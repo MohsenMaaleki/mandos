@@ -45,7 +45,7 @@ Choose `"box_mode"` to match the repo's threat model and speed budget:
 ```
 python "KIT/scripts/factory.py" upgrade "KIT" --apply
 ```
-*(Progressive adoption & other harnesses: pass `--gate-only` / `--tier gate` to install only the 16-file Level 1 Safety Net — `gate.sh`, `.githooks/`, `box.sh`, and CI, optionally paired with `"gate_observe_until"` — and later promote to `--core-only` or `--tier full`. For Codex, Gemini CLI, Cursor, or another non-Claude harness: set `"harness": "<name>"` in `.factory.json`, pass `--core-only` to skip `.claude/` files, and run `python scripts/factory.py adapter --write` to generate `AGENTS.md`. See `docs/harnesses.md` in the mandos repository, next to KIT: it is not copied here.)*
+*(Progressive adoption & other harnesses: pass `--gate-only` / `--tier gate` to install only the 16-file Level 1 Safety Net — `gate.sh`, `.githooks/`, `box.sh`, and CI, optionally paired with `"gate_observe_until"` — and later promote to `--core-only` or `--tier full`. For Antigravity (`agy` CLI), Codex, Gemini CLI, Cursor, or another non-Claude harness alone: set `"harness": "<name>"` in `.factory.json` (`"agy"`, `"codex"`, `"gemini"`, `"cursor"`), pass `--core-only` to skip `.claude/` files, and run `python scripts/factory.py adapter --write [--hooks]`. If the user uses **both Claude Code and `agy` CLI** in the same repo, keep the full install and run `python scripts/factory.py adapter agy --write [--hooks]` so `AGENTS.md` and portable `.agents/skills/` stay synced side-by-side. See `docs/harnesses.md` in the mandos repository, next to KIT: it is not copied here.)*
 It prints ADD/UPDATE/KEEP per file. KEEP means a file of the same name already exists here and differs: the kit's
 version is next to it as `<file>.new`. Merge each `.new` (keep the repo's customizations in `gate*.cmd`,
 `REVIEW.md`, `.worktreeinclude`, the workflow; for `Edit`-denied paths on an already-installed repo, write the merged
@@ -66,12 +66,12 @@ Leave `scripts/gate.model.cmd` as it is (no command): it is only for a spec that
 Optional real-user verification (web/CLI/pipeline repos without a mobile device): put one smoke/E2E command in
 `scripts/verify.cmd` (or `"verify_cmd"` in `.factory.json`), run at ship via `python scripts/factory.py verify <feature>`
 (with a box it runs inside it; `"verify_host": true` runs it on this machine, for tools the box lacks: a browser, a device).
-Optional rendered web checks (web UIs): install Playwright for this machine, not for the project: `pip install playwright
-&& python -m playwright install chromium`, or `npm i -g playwright && npx playwright install chromium`. With `"box"` set
-never `npm i -D playwright`: `web.sh` runs on this machine and doesn't load code from the repo's `node_modules`. Then `bash scripts/web.sh
+Optional rendered web checks (web UIs): install Playwright (`pip install playwright && python -m playwright install chromium`,
+or `npm i -g playwright && npx playwright install chromium`; in `"box_mode": "ship"` or `"off"`, `npm i -D playwright` in
+the repo also works, whereas `"strict"` box mode ignores repo `node_modules` on the host). Then `bash scripts/web.sh
 check` should print `WEB=OK runner=...`; the `web-tester` agent uses it against your localhost dev server only.
 Optional cross-model second opinion at ship: set `"second_opinion_cmd"` in `.factory.json` (e.g.
-`"codex exec --sandbox read-only - < \"$FACTORY_PROMPT\""` or `"gemini -p \"$(cat \"$FACTORY_PROMPT\")\""`, optional
+`"agy --disable-slash-commands -p < \"$FACTORY_PROMPT\""`, `"codex exec --sandbox read-only - < \"$FACTORY_PROMPT\""`, or `"gemini -p \"$(cat \"$FACTORY_PROMPT\")\""`, optional
 `"second_opinion_scope": "s1_s2" | "t2_plus" | "all"`). Leave both unset if not needed.
 
 ## 6. CLAUDE.md
@@ -94,7 +94,7 @@ FACTORY_UNLOCK=1 bash scripts/box.sh install    # only with "box" set, before --
                                                 # FACTORY_UNLOCK=1 because the command files are approved only in step 10
 FACTORY_UNLOCK=1 bash scripts/gate.sh --check   # every tool found (here and in the box); fix gate*.cmd until GATE=CHECK ok
 FACTORY_UNLOCK=1 bash scripts/gate.sh init      # the adoption gate; must print GATE=PASS
-bash scripts/selftest.sh                        # must end "0 failed" (macOS: GNU sed and date first on PATH)
+bash scripts/selftest.sh                        # full-tier install only (skip on --gate-only / --core-only); must end "0 failed"
 python scripts/factory.py doctor                # DOCTOR=PASS or WARN; no FAIL lines
 ```
 If the gate fails on existing code (lint, types, tests, a vulnerable dependency), fix the project until it passes;
@@ -126,8 +126,8 @@ It is one file too, `mods/next-step/hooks/register.tsx`. Nothing depends on it.
 ## 10. Three questions only the human answers (models and skills first, then trust)
 - **Models.** Run `python scripts/factory.py models --preset balanced` (it prints all three presets side by side)
   and ask which one this project should use:
-  - `balanced` (recommended): the strongest model where judgment matters (the leader, risky tasks, reviews,
-    security), a faster one for normal building, verifying and device tests.
+  - `balanced` (recommended): the strongest model where judgment matters (the leader, risky tasks, reviews, re-checks,
+    security), a faster one for normal building and web/device tests.
   - `quality`: the newest top model for the leader, reviews, security and risky tasks; slower and more expensive.
   - `economy`: the faster model almost everywhere; only the leader, security and the challenger keep the strong one.
   Any role can be changed on its own later (`"models": {"builder": "opus"}` in `.factory.json`). Write the answer as

@@ -350,12 +350,17 @@ box_unstale() {  # box_unstale <lock> <pid it held, or empty>: move a dead lock 
   if [ "$(cat "$s/pid" 2>/dev/null)" = "$2" ]; then rm -rf "$s"; elif [ ! -e "$l" ] && mv "$s" "$l" 2>/dev/null; then :; else rm -rf "$s"; fi
 }
 box_lock() {  # one box run at a time per checkout (each one re-fills /work); a lock whose process is gone is taken over
-  local l="$(git rev-parse --git-dir)/factory-box.lock" waited=0 pid nopid=0
+  local l="$(git rev-parse --git-dir)/factory-box.lock" waited=0 pid pns pnum myns nopid=0
+  myns="$(uname -s 2>/dev/null || echo posix)"
   until mkdir "$l" 2>/dev/null; do
     pid="$(cat "$l/pid" 2>/dev/null)"
     if [ -n "$pid" ]; then
       nopid=0
-      if ! kill -0 "$pid" 2>/dev/null; then box_unstale "$l" "$pid"; continue; fi
+      case "$pid" in
+        *:*) pns="${pid%%:*}"; pnum="${pid#*:}";;
+        *)   pns="$myns"; pnum="$pid";;
+      esac
+      if [ "$pns" = "$myns" ] && ! kill -0 "$pnum" 2>/dev/null; then box_unstale "$l" "$pid"; continue; fi
     else  # just made, its pid not written yet; still without one after 6s: its owner died in between
       nopid=$((nopid + 2)); if [ $nopid -gt 6 ]; then box_unstale "$l" ""; nopid=0; continue; fi
     fi
@@ -363,7 +368,7 @@ box_lock() {  # one box run at a time per checkout (each one re-fills /work); a 
     waited=$((waited + 2)); [ $waited -gt $((TMO * 60 + 120)) ] && err "another box run in this checkout did not finish (lock $l)"
     sleep 2
   done
-  echo $$ > "$l/pid.$$" && mv -f "$l/pid.$$" "$l/pid"; BOX_LOCK="$l"; BOX_WAIT_S=$waited
+  echo "$myns:$$" > "$l/pid.$$" && mv -f "$l/pid.$$" "$l/pid"; BOX_LOCK="$l"; BOX_WAIT_S=$waited
 }
 on_exit() {  # one exit handler for everything a run set up: the box lock, a probe's services and network
   [ -n "${BOX_LOCK:-}" ] && rm -rf "$BOX_LOCK"
@@ -386,7 +391,7 @@ sync_out_safe() {  # refuse symlinks, outside-repo paths, .git/.tasks, and all p
   # `docs` whole are refused as well: copying a folder back replaces everything in it, the protected files with it.
   low="$(printf '%s' "$p" | tr '[:upper:]' '[:lower:]')"
   case "$low" in
-    ''|.|/*|[a-z]:*|..|../*|*/..|*/../*|.git|.git/*|*/.git|*/.git/*|.tasks|.tasks/*|.githooks|.githooks/*|.husky|.husky/*|.factory|.factory/*|.impeccable|.impeccable/*|.factory.json|*/.factory.json|.factory.local.json|.claude|.claude/*|.github|.github/*|.mcp.json|.vscode|.vscode/*|scripts|scripts/gate*|scripts/verify.cmd|scripts/box*|scripts/factory.py|scripts/hook.sh|scripts/adb.sh|scripts/device.sh|scripts/web.sh|scripts/launch-leader.sh|scripts/selftest.sh|claude.md|claude.local.md|*/claude.md|*/claude.local.md|agents.md|*/agents.md|.cursorrules|*/.cursorrules|review.md|.gitignore|.gitattributes|*/.gitattributes|*semgrep*|*gitleaks*|.pre-commit-config.yaml|osv-scanner.toml|docs|docs/specs|docs/specs/*|docs/decisions.md|docs/decisions-archive.md|docs/architecture.md|docs/kit-notes.md)
+    ''|.|/*|[a-z]:*|..|../*|*/..|*/../*|.git|.git/*|*/.git|*/.git/*|.tasks|.tasks/*|.githooks|.githooks/*|.husky|.husky/*|.factory|.factory/*|.impeccable|.impeccable/*|.factory.json|*/.factory.json|.factory.local.json|.claude|.claude/*|.agents|.agents/*|.agent|.agent/*|.gemini|.gemini/*|.github|.github/*|.mcp.json|.vscode|.vscode/*|scripts|scripts/gate*|scripts/verify.cmd|scripts/box*|scripts/factory.py|scripts/hook.sh|scripts/adb.sh|scripts/device.sh|scripts/web.sh|scripts/launch-leader.sh|scripts/selftest.sh|claude.md|claude.local.md|*/claude.md|*/claude.local.md|agents.md|*/agents.md|gemini.md|*/gemini.md|.cursorrules|*/.cursorrules|review.md|.gitignore|.gitattributes|*/.gitattributes|*semgrep*|*gitleaks*|.pre-commit-config.yaml|osv-scanner.toml|docs|docs/specs|docs/specs/*|docs/decisions.md|docs/decisions-archive.md|docs/architecture.md|docs/kit-notes.md)
       return 1 ;;
   esac
   cur="$ROOT/$p"
@@ -463,7 +468,7 @@ runbox() {  # runbox <net|none|<docker network>> <label> <command>: sync the tre
         if ! sync_out_safe "$sp"; then echo "BOX=ERROR box_sync_out refuses protected or unsafe path '$sp'" >&2; return 3; fi
         [ -e ".tasks/box-out/$sp" ] || continue
         # what the box wrote is copied into the working tree: never an instruction file, a second repository root or git's own files
-        left="$(find ".tasks/box-out/$sp" \( -iname CLAUDE.md -o -iname CLAUDE.local.md -o -iname AGENTS.md -o -iname .cursorrules -o -iname .factory.json -o -iname .gitattributes -o -iname .git \) -print 2>&1 | head -3)"
+        left="$(find ".tasks/box-out/$sp" \( -iname CLAUDE.md -o -iname CLAUDE.local.md -o -iname AGENTS.md -o -iname GEMINI.md -o -iname .cursorrules -o -iname .factory.json -o -iname .gitattributes -o -iname .git -o -iname .agents -o -iname .agent -o -iname .gemini \) -print 2>&1 | head -3)"
         if [ -n "$left" ]; then echo "BOX=ERROR box_sync_out '$sp' holds a file the leader owns wherever it lies ($(printf '%s' "$left" | tr '\n' ' ')): not copied into the repository" >&2; return 3; fi
         mkdir -p "$(dirname "$sp")" && rm -rf "$sp" && cp -RP ".tasks/box-out/$sp" "$sp"   # -P: a link is never followed, should one ever get this far
       done
@@ -696,9 +701,10 @@ exit $rc'
   rm)    ensure_docker; for v in "$VW" "$VC"; do docker volume rm -f "$v" >/dev/null 2>&1 && echo "removed $v"; done;;
   gc)
     ensure_docker
-    for v in $(docker volume ls -q --filter label=factory.root 2>/dev/null); do
-      p="$(docker volume inspect --format '{{index .Labels "factory.root"}}' "$v" 2>/dev/null)"
+    while IFS= read -r v; do
+      v="${v%$'\r'}"; [ -n "$v" ] || continue
+      p="$(docker volume inspect --format '{{index .Labels "factory.root"}}' "$v" 2>/dev/null | tr -d '\r')"
       [ -n "$p" ] && [ ! -d "$p" ] && docker volume rm -f "$v" >/dev/null 2>&1 && echo "removed $v ($p is gone)"
-    done; echo "BOX=OK gc done";;
+    done < <(docker volume ls -q --filter label=factory.root 2>/dev/null); echo "BOX=OK gc done";;
   *) sed -n '2,/^set -uo/{/^#/p;}' "$0"; exit 2;;
 esac

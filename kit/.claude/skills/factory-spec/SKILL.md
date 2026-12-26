@@ -1,8 +1,8 @@
 ---
 name: factory-spec
-description: One-pass feature spec and readiness approval in docs/specs/<feature>.md - goal, evidence citations, acceptance checks, design notes (decisions reused, pinned versions, design findings), threat notes, cohesive task graph, one-batch Q&A, branch setup, and approval so the human can reply `go` straight into build (pass `--draft` to stop before approval). Use when asked to spec, plan, or scope a feature in-repo.
+description: "One-pass feature spec and readiness approval in docs/specs/<feature>.md - goal, evidence citations, acceptance checks, design notes (decisions reused, pinned versions, design findings), threat notes, cohesive task graph, one-batch Q&A, branch setup, and approval so the human can reply `go` straight into build (pass `--draft` to stop before approval). Use when asked to spec, plan, or scope a feature in-repo."
 argument-hint: "<feature-name> [--from <notes/issue path>] [--draft]"
-allowed-tools: Bash(python *), Bash(python3 *), Bash(git *), Bash(bash scripts/gate.sh --check), Bash(bash scripts/box.sh check*), Bash(bash scripts/box.sh status), Bash(sleep *), Bash(echo TIMEOUT*)
+allowed-tools: Bash(python *), Bash(python3 *), Bash(py *), Bash(git *), Bash(bash scripts/gate.sh --check), Bash(bash scripts/box.sh check*), Bash(bash scripts/box.sh status), Bash(sleep *), Bash(echo TIMEOUT*)
 ---
 
 Write `docs/specs/$0.md` from `docs/specs/_TEMPLATE.md`, run the readiness checks, resolve open questions in ONE batch,
@@ -97,7 +97,7 @@ you just authored the spec against the repo; pass `--draft` to stop before branc
 1. Run `python scripts/factory.py lint docs/specs/$0.md` (`SPEC=OK` or `SPEC=WARN` only). If `--draft` was passed, print
    the graph (`factory.py graph docs/specs/$0.md`) and open questions, and stop, ending with ``Next: `/factory-intake docs/specs/$0.md` ``.
 2. Otherwise complete readiness in this same turn (no redundant `/factory-intake` re-read):
-   - First archive the previous feature's `.tasks/T*`, `.tasks/DECISIONS.md`, and `.tasks/CARRY.md` into `.tasks/archive/`, before any
+   - First archive the previous feature's `.tasks/T*` and `.tasks/DECISIONS.md` into `.tasks/archive/` (keep `.tasks/CARRY.md` in place so open carry items persist across features), before any
      `D<n>` of this feature is written to `.tasks/DECISIONS.md`.
    - Check `bash scripts/gate.sh --check`, `python scripts/factory.py findings`, `python scripts/factory.py trust`
      (`TRUST=OK` required before build), `python scripts/factory.py invariants status` (stale invariants owned by a task

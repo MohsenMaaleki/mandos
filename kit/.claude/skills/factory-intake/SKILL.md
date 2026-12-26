@@ -1,8 +1,8 @@
 ---
 name: factory-intake
-description: Leader-side critical intake for an external, hand-edited, or `--draft` feature spec before build - verify cited files, challenge claims and task boundaries, batch clarifying questions, run proportional plan review, record BASE and STATE, and approve for `go`. (In-repo specs written by `/factory-spec` already complete intake in one pass.)
+description: "Leader-side critical intake for an external, hand-edited, or `--draft` feature spec before build - verify cited files, challenge claims and task boundaries, batch clarifying questions, run proportional plan review, record BASE and STATE, and approve for `go`. (In-repo specs written by `/factory-spec` already complete intake in one pass.)"
 argument-hint: "docs/specs/<feature>.md"
-allowed-tools: Bash(python *), Bash(python3 *), Bash(git *), Bash(bash scripts/gate.sh --check), Bash(bash scripts/box.sh check*), Bash(bash scripts/box.sh status), Bash(sleep *), Bash(echo TIMEOUT*)
+allowed-tools: Bash(python *), Bash(python3 *), Bash(py *), Bash(git *), Bash(bash scripts/gate.sh --check), Bash(bash scripts/box.sh check*), Bash(bash scripts/box.sh status), Bash(sleep *), Bash(echo TIMEOUT*)
 ---
 
 You are the leader. Spec: `$0`. Be the sceptical colleague the spec writer did not have. `/effort high`; the plan reviewer and the advisor
@@ -50,7 +50,7 @@ run on the `reviewer` and `advisor` models from `python scripts/factory.py model
    (>9 tasks, micro-sliced tasks in one module instead of 1-3 cohesive vertical slices, or an oversized greenfield multi-subsystem task: merge micro-slices or split along real seams; never force a ~300-line
    split across a cohesive prototype port or single UI bundle like `static/`/`dist/` where splitting creates throwaway
    placeholders and serializes builds — merge artificial placeholder slices instead); unknowns (everything you had to assume).
-3. **Ask once**: first archive the previous feature's `.tasks/T*`, `.tasks/DECISIONS.md`, and `.tasks/CARRY.md` into `.tasks/archive/`,
+3. **Ask once**: first archive the previous feature's `.tasks/T*` and `.tasks/DECISIONS.md` into `.tasks/archive/` (keep `.tasks/CARRY.md` in place so open carry items persist across features),
    so this feature's `D<n>` start in a fresh `.tasks/DECISIONS.md`. Then all questions in one batch (`.factory/leader.md`, Questions): `D1..Dn`, options, option 1 the safe
    default ("Park it, decide later" if sensitive, else "Let the advisor decide (rec: X)"). With the question
    dialog (doctor's "questions" line says dialog): AskUserQuestion, 4 questions per call; a dialog nobody answers

@@ -3,12 +3,12 @@
 
   <p>
     <strong>A deterministic gate &amp; workflow kit for AI coding agents.</strong><br />
-    Works with <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Gemini CLI</strong>, <strong>Cursor</strong>, or any agent that reads <code>AGENTS.md</code>.
+    Works with <strong>Claude Code</strong>, <strong>Antigravity (<code>agy</code> CLI)</strong>, <strong>Codex</strong>, <strong>Gemini CLI</strong>, <strong>Cursor</strong>, or any agent that reads <code>AGENTS.md</code>.
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-0.3.1-0B63CE?style=flat-square" alt="Version 0.3.1" />
-    <img src="https://img.shields.io/badge/agents-Claude%20%C2%B7%20Codex%20%C2%B7%20Gemini%20%C2%B7%20Cursor-1E293B?style=flat-square" alt="Agents: Claude, Codex, Gemini, Cursor" />
+    <img src="https://img.shields.io/badge/version-0.3.2-0B63CE?style=flat-square" alt="Version 0.3.2" />
+    <img src="https://img.shields.io/badge/agents-Claude%20%C2%B7%20agy%20%C2%B7%20Codex%20%C2%B7%20Gemini%20%C2%B7%20Cursor-1E293B?style=flat-square" alt="Agents: Claude, agy, Codex, Gemini, Cursor" />
     <img src="https://img.shields.io/badge/box__mode-ship%20%C2%B7%20strict%20%C2%B7%20off-0F766E?style=flat-square" alt="Box modes: ship, strict, off" />
     <img src="https://img.shields.io/badge/license-MIT-334155?style=flat-square" alt="License: MIT" />
   </p>
@@ -49,17 +49,17 @@ AI coding agents move fast — and cut corners when stuck: claiming *"tests pass
 Mandos detects your stack, configures your gate commands and Docker mode (`"box_mode": "ship"` by default), and asks before trusting any script.
 
 <details>
-<summary><strong>Using Codex, Gemini CLI, Cursor, or manual CLI install</strong></summary>
+<summary><strong>Using Antigravity (<code>agy</code> CLI), Codex, Gemini CLI, Cursor, or dual-harness repos</strong></summary>
 
-1. Create `.factory.json` in your target repo (`"harness"`: `codex` | `gemini` | `cursor` | `generic`, `"box"`: `node` | `python`, `"box_mode"`: `ship` | `strict` | `off`):
+1. Create `.factory.json` in your target repo (`"harness"`: `agy` | `codex` | `gemini` | `cursor` | `generic`, `"box"`: `node` | `python`, `"box_mode"`: `ship` | `strict` | `off`):
    ```json
-   { "harness": "codex", "box": "node", "box_mode": "ship", "models_preset": "balanced", "gate_attempts": 3 }
+   { "harness": "agy", "box": "node", "box_mode": "ship", "models_preset": "balanced", "gate_attempts": 3 }
    ```
-2. Install the harness-neutral core, wire git hooks, and generate `AGENTS.md`:
+2. Install the harness-neutral core, wire git hooks, and generate `AGENTS.md` + portable `.agents/skills/` (add `--hooks` on `agy` for `.agents/hooks.json`; omit `--core-only` if you use Claude Code and `agy` side-by-side in the same repo):
    ```bash
    python "<path to mandos>/kit/scripts/factory.py" upgrade "<path to mandos>/kit" --core-only --apply
    git config core.hooksPath .githooks
-   python scripts/factory.py adapter --write
+   python scripts/factory.py adapter --write --hooks
    ```
 3. Put your stack's commands in `scripts/gate.cmd`, `scripts/gate.deps.cmd`, and `scripts/gate.full.cmd` (examples in [`docs/guide.md`](docs/guide.md)).
 4. Approve the command files, verify, and commit:
@@ -68,9 +68,11 @@ Mandos detects your stack, configures your gate commands and Docker mode (`"box_
    python scripts/factory.py trust --accept
    bash scripts/box.sh build && bash scripts/box.sh install   # skip if box_mode is "off"
    bash scripts/gate.sh --check && python scripts/factory.py doctor
+   git add -A
+   # On Windows only: record executable bits before stamping so the stamped tree matches the index
+   # git update-index --chmod=+x .githooks/pre-commit .githooks/pre-merge-commit .githooks/commit-msg scripts/*.sh
    FACTORY_UNLOCK=1 bash scripts/gate.sh init && git add -A && git commit -m "chore: add mandos"
    ```
-   *(On Windows, run `git update-index --chmod=+x .githooks/pre-commit .githooks/pre-merge-commit .githooks/commit-msg scripts/*.sh` before committing so hooks stay executable for macOS/Linux teammates.)*
 
 </details>
 
@@ -119,8 +121,8 @@ Start with a lightweight commit/CI safety net or install the full multi-agent fa
 | Level | Install / upgrade flag | What you get | Works with |
 |---|---|---|---|
 | **1. Safety Net** *(Crawl — 16 files)* | `--gate-only` (`--tier gate`) | Stamped `gate.sh`, `.githooks/`, `box.sh`, CI workflow, `doctor` & `trust` (pairs well with `"gate_observe_until"`) | **Any workflow or coding agent** |
-| **2. Structured Delivery** *(Walk — 26 files)* | `--core-only` (`--tier core`) | Adds `AGENTS.md` adapter, specs & `Owns:` scope checks, blast-radius `review-pack`, `carry`, `web.sh`, `device.sh` | **Claude Code, Codex, Gemini CLI, Cursor, or any agent** |
-| **3. Full Factory** *(Run — 50 files, default)* | *(default)* (`--tier full`) | Adds 9 Claude Code subagents, `/factory-*` slash skills, parallel worktrees, fail-closed `PreToolUse` guard hooks, and optional UI mods | **Claude Code** |
+| **2. Structured Delivery** *(Walk — 26 files)* | `--core-only` (`--tier core`) | Adds `AGENTS.md` adapter, portable `.agents/skills/`, optional `.agents/hooks.json` (`agy`), specs & `Owns:` scope checks, blast-radius `review-pack`, `carry`, `web.sh`, `device.sh` | **Antigravity (`agy`), Codex, Gemini CLI, Cursor, or any agent** |
+| **3. Full Factory** *(Run — 50 files, default)* | *(default)* (`--tier full`) | Adds 9 Claude Code subagents, `/factory-*` slash skills, parallel worktrees, fail-closed `PreToolUse` guard hooks, and optional UI mods (pairs side-by-side with `adapter agy --write --hooks`) | **Claude Code (alone or side-by-side with `agy` / Codex)** |
 
 > Non-Claude harnesses get the exact same gate, `Owns:` check, Docker modes, git hooks, CI wall, and `AGENTS.md` protocol — any slip is caught at the gate or commit rather than before the tool call. See [`docs/harnesses.md`](docs/harnesses.md).
 
@@ -171,11 +173,11 @@ Cheapest and most deterministic checks run first — each layer catches what the
 
 Presets map 12 roles to abstract capability tiers (`frontier`, `strong`, `fast`) resolved for your configured `"harness"`:
 
-| Tier | `claude` | `codex` / `gemini` / `cursor` / `generic` |
-|---|---|---|
-| **`frontier`** | `fable` | `frontier` *(flagship model)* |
-| **`strong`** | `opus` | `strong` *(primary coding model)* |
-| **`fast`** | `sonnet` | `fast` *(fast/mini/flash model)* |
+| Tier | `claude` | `agy` *(Antigravity)* | `codex` / `gemini` / `cursor` / `generic` |
+|---|---|---|---|
+| **`frontier`** | `fable` | `neon` *(Gemini 4 Neon)* | `frontier` *(flagship model)* |
+| **`strong`** | `opus` | `carbon` *(Gemini 4 Carbon)* | `strong` *(primary coding model)* |
+| **`fast`** | `sonnet` | `hydrogen` *(Gemini 4 Hydrogen)* | `fast` *(fast/mini/flash model)* |
 
 - **`balanced`** *(default)*: `strong` for planning, reviews, re-checks, security, and risky tasks; `fast` for well-specified builds and runners.
 - **`quality`**: `frontier` on planning, reviews, security, UI review, and risky tasks.
@@ -203,7 +205,7 @@ Start with [`docs/guide.md`](docs/guide.md), or jump straight to a topic:
 
 | Guide | What it covers |
 |---|---|
-| [`docs/harnesses.md`](docs/harnesses.md) | Setup for Codex, Gemini CLI, Cursor, and generic harnesses |
+| [`docs/harnesses.md`](docs/harnesses.md) | Setup for Antigravity (`agy` CLI), side-by-side dual-harness repos, Codex, Gemini CLI, and Cursor |
 | [`docs/verification.md`](docs/verification.md) | Invariants, fail-first `--red`, review validity, reviewer evals, observe mode |
 | [`docs/design-review.md`](docs/design-review.md) | Architecture audits, version-checked specs, decision records, official-doc research |
 | [`docs/independence.md`](docs/independence.md) | Critical leader, blind challenger, overruling tradeoffs, kit notes |
@@ -216,11 +218,11 @@ Start with [`docs/guide.md`](docs/guide.md), or jump straight to a topic:
 
 ## Testing status & Roadmap
 
-- **Verified end-to-end:** **Claude Code** (daily use on Windows + Docker + web/mobile), **Antigravity / Gemini** (core install, Docker box, `--red`, adversarial gates, clean export), and **Linux CI** (Python 3.9 & 3.12 + Docker, **1,550+ self-tests passing**).
+- **Verified end-to-end:** **Claude Code** (daily use on Windows + Docker + web/mobile), **Google Antigravity (`agy` CLI `1.5+` / App / IDE) & Gemini** (standalone + side-by-side dual-harness, protojson hooks, Docker box, `--red`, adversarial gates, clean export), and **Linux CI** (Python 3.9 & 3.12 + Docker, **1,600+ self-tests passing**).
 - **Still to test live:** **Codex CLI**, **Cursor**, and **macOS** live Docker runs.
 - **Next on the roadmap:** Package cooldown defaults, optional OS/microVM sandboxes alongside Docker, and deeper non-Claude adapters.
 
 ---
 
-**Status:** `0.3.1` — used daily, actively evolving (see [CHANGELOG.md](CHANGELOG.md)).  
+**Status:** `0.3.2` — used daily, actively evolving (see [CHANGELOG.md](CHANGELOG.md)).  
 **License:** MIT — see [LICENSE](LICENSE).

@@ -168,13 +168,38 @@ jobs:
           ADDED: ${{ github.event.action == 'labeled' && github.event.label.name || '' }}
         run: |
           # the same scan as scripts/gate.sh and .githooks/commit-msg: flags, excluded paths and pattern
-          SUPP="$(git diff -U0 --text --no-ext-diff --no-textconv "$BASE"..HEAD -- . ':(exclude)*.md' ':(exclude).githooks' ':(exclude).husky' ':(exclude).claude' ':(exclude)scripts/gate.sh' ':(exclude)scripts/gate.cmd' ':(exclude)scripts/gate.full.cmd' ':(exclude)scripts/gate.deps.cmd' ':(exclude)scripts/box.sh' ':(exclude).github' ':(exclude)docs' | grep -E '^\+' | grep -Ev '^\+\+\+' | grep -iE '(#|//|/\*|<!--|--)[[:space:]]*(nosem\b|nosemgrep|nosec\b|noqa:[[:space:]]*[SB][0-9]|ruff:[[:space:]]*noqa|gitleaks:allow|semgrep-ignore|bandit:[[:space:]]*skip|eslint-disable([[:space:]]*\*/|[[:space:]]*$|.*(security|no-eval|no-implied-eval|no-new-func))|pragma[[:space:]]+warning[[:space:]]+disable[[:space:]]+(SCS|CA[35])|@SuppressWarnings\("security)' | head -5 || true)"
+          SUPP="$(git diff -U0 --text --no-ext-diff --no-textconv "$BASE"..HEAD -- . ':(exclude)*.md' ':(exclude).githooks' ':(exclude).husky' ':(exclude).claude' ':(exclude).agents' ':(exclude).agent' ':(exclude).gemini' ':(exclude)scripts/gate.sh' ':(exclude)scripts/gate.cmd' ':(exclude)scripts/gate.full.cmd' ':(exclude)scripts/gate.deps.cmd' ':(exclude)scripts/box.sh' ':(exclude).github' ':(exclude)docs' | grep -E '^\+' | grep -Ev '^\+\+\+' | grep -iE '(#|//|/\*|<!--|--)[[:space:]]*(nosem\b|nosemgrep|nosec\b|noqa:[[:space:]]*[SB][0-9]|ruff:[[:space:]]*noqa|gitleaks:allow|semgrep-ignore|bandit:[[:space:]]*skip|eslint-disable([[:space:]]*\*/|[[:space:]]*$|.*(security|no-eval|no-implied-eval|no-new-func))|pragma[[:space:]]+warning[[:space:]]+disable[[:space:]]+(SCS|CA[35])|@SuppressWarnings\("security)' | head -5 || true)"
           if [ -n "$SUPP" ]; then
             echo "$SUPP"
             OK=0
             case "$ADDED" in gate-change-approved|suppression-approved)
               printf '%s' "$LABELS" | jq -e 'index("suppression-approved")' >/dev/null && OK=1 ;; esac
             [ $OK = 1 ] || { echo "::error::scanner suppression: a maintainer adds the suppression-approved label (again after each push)"; exit 1; }
+          fi
+      - name: Escape hatches in new code (honors .factory.json escape_check and .factory/escape-allow.txt)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -f .factory.json ] && python3 -c 'import json,sys; sys.exit(0 if json.load(open(".factory.json",encoding="utf-8")).get("escape_check") is False else 1)' 2>/dev/null; then
+            echo "escape_check is false in .factory.json: skipped"; exit 0
+          fi
+          ESC="$(git diff --src-prefix=a/ --dst-prefix=b/ -U0 --text --no-ext-diff --no-textconv "$BASE"..HEAD -- . ':(exclude)*.md' ':(exclude)*.json' ':(exclude)*.y*ml' ':(exclude)*.lock' ':(exclude)*.d.ts' \
+              ':(exclude)*.test.*' ':(exclude)*.spec.*' ':(exclude)*_test.*' ':(exclude)*__tests__*' ':(exclude)*__mocks__*' ':(exclude)test/*' ':(exclude)tests/*' \
+              ':(exclude)*/test/*' ':(exclude)*/tests/*' ':(exclude)e2e/*' ':(exclude)*/e2e/*' ':(exclude).githooks' ':(exclude).husky' ':(exclude).claude' \
+              ':(exclude).agents' ':(exclude).agent' ':(exclude).gemini' \
+              ':(exclude).github' ':(exclude).factory' ':(exclude)scripts/gate.sh' ':(exclude)scripts/selftest.sh' ':(exclude)scripts/factory.py' ':(exclude)docs' \
+              ':(exclude)*_generated*' ':(exclude)*.generated.*' ':(exclude)*/generated/*' \
+            | awk '/^\+\+\+ /{f=substr($0,7); next} /^\+/{print f ": " substr($0,2)}' \
+            | grep -E 'eslint-disable|@ts-ignore|@ts-nocheck|@ts-expect-error|[[:space:](]as[[:space:]]+any\b|#[[:space:]]*type:[[:space:]]*ignore|#[[:space:]]*noqa\b|pylint:[[:space:]]*disable|biome-ignore|[[:space:]](//|#|/\*)[[:space:]]*(HACK|FIXME|XXX|WORKAROUND)\b|[[:space:]](//|#|/\*)[[:space:]]*([Tt]emporary|[Qq]uick|[Dd]irty)[[:space:]]+(workaround|hack|fix)\b' || true)"
+          if [ -n "$ESC" ] && [ -f .factory/escape-allow.txt ]; then
+            ALLOW="$({ grep -vE '^[[:space:]]*(#|$)' .factory/escape-allow.txt || true; } | tr -d '\r')"
+            [ -z "$ALLOW" ] || ESC="$(printf '%s\n' "$ESC" | grep -vE -f <(printf '%s\n' "$ALLOW") || true)"
+          fi
+          if [ -n "$ESC" ]; then
+            printf '%s\n' "$ESC" | head -10
+            echo "::error::escape hatches or workaround comments added to source (fix the cause, or allow a legitimate pattern in .factory/escape-allow.txt)"
+            exit 1
           fi
       - name: Feature-end build (slow checks, minus semgrep which ran above)
         timeout-minutes: 15
@@ -188,33 +213,42 @@ jobs:
           # (`VAR=value` and `env` in front of a command are not its name: `SEMGREP_SEND_METRICS=off semgrep ...` is semgrep too)
           FULL="$({ grep -vE '^[[:space:]]*(#|$)' "$RUNNER_TEMP/gate/gate.full.cmd" || true; } | head -1 | tr -d '\r' \
             | python3 -c '
-          import re, sys
-          cmd = sys.stdin.read()
-          segs, cur, q, depth, i, n = [], [], None, 0, 0, len(cmd)
-          while i < n:
-              c = cmd[i]
-              if c == "\\" and q != "\x27" and i + 1 < n:
-                  cur.append(cmd[i:i + 2]); i += 2; continue
-              if q:
-                  if c == q: q = None
-                  cur.append(c); i += 1; continue
-              if c in ("\x27", "\"", "`"):
-                  q = c; cur.append(c); i += 1; continue
-              if c == "(": depth += 1
-              elif c == ")" and depth > 0: depth -= 1
-              elif depth == 0 and cmd[i:i + 2] == "&&":
-                  s = "".join(cur).strip()
-                  if s: segs.append(s)
-                  cur = []; i += 2; continue
-              cur.append(c); i += 1
-          s = "".join(cur).strip()
-          if s: segs.append(s)
+          import os, re, sys
+          def split_and(cmd):
+              segs, cur, q, depth, i, n = [], [], None, 0, 0, len(cmd)
+              while i < n:
+                  c = cmd[i]
+                  if c == "\\" and q != "\x27" and i + 1 < n:
+                      cur.append(cmd[i:i + 2]); i += 2; continue
+                  if q:
+                      if c == q: q = None
+                      cur.append(c); i += 1; continue
+                  if c in ("\x27", "\"", "`"):
+                      q = c; cur.append(c); i += 1; continue
+                  if c == "(": depth += 1
+                  elif c == ")" and depth > 0: depth -= 1
+                  elif depth == 0 and cmd[i:i + 2] == "&&":
+                      s = "".join(cur).strip()
+                      if s: segs.append(s)
+                      cur = []; i += 2; continue
+                  cur.append(c); i += 1
+              s = "".join(cur).strip()
+              if s: segs.append(s)
+              return segs
+          segs = split_and(sys.stdin.read())
+          gpath = os.path.join(os.environ.get("RUNNER_TEMP") or "", "gate", "gate.cmd")
+          gcmd = ""
+          if os.path.isfile(gpath):
+              for ln in open(gpath, encoding="utf-8", errors="replace"):
+                  if ln.strip() and not ln.lstrip().startswith("#"):
+                      gcmd = ln.strip(); break
+          already = set(split_and(gcmd))
           def head(x):
               t = re.sub(r"^[([ \t\n]+", "", x)
               t = re.sub(r"^((?:env|exec|[A-Za-z_][A-Za-z0-9_]*=(?:\"[^\"]*\"|\x27[^\x27]*\x27|[^ \t\n]*))(?:[ \t\n]+|$))+", "", t)
               w = t.split()
               return w[0].rsplit("/", 1)[-1] if w else ""
-          print(" && ".join(x for x in segs if head(x) != "semgrep"))
+          print(" && ".join(x for x in segs if head(x) != "semgrep" and x not in already))
           ')"
           if [ -n "$FULL" ]; then echo "$FULL"; bash -c "$FULL"; fi
   sbom:

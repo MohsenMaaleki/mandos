@@ -47,6 +47,8 @@ const DECISION = /^D\d+ \d+$/
 const CHOICE = /^[ \t]*[-*][ \t]*`?(D\d+ \d+)`?[ \t]*[:=-][ \t]*([^\n]*)$/gm
 // A pick the leader can't start: "Next feature: docs/specs/x.md (intake REFUSE: D2 parked)"
 const STUCK = /\b(?:refused?|parked|blocked|waiting)\b/i
+// A feature freeze in .tasks/STATE.md: no new feature (`go`) should be offered while frozen
+const FROZEN = /^(?:freeze:.*|.*\bno new features\b.*)$/im
 
 const shorten = (text: string): string => {
   // `/factory-intake docs/specs/login.md` reads as `/factory-intake login`
@@ -203,6 +205,10 @@ export const stepsForState = (state: string, autopilot: string): Step[] => {
   const named = stepsNamed(state, 'Next step')
   // no feature is open: `go` asks the leader for the next one, a suggested spec goes to intake, a new one is written
   let texts = ['go', ...suggested(state).specs.map(spec => `/factory-intake ${spec}`), `${NAMED} <feature>`]
+
+  if (FROZEN.test(state)) {
+    texts = texts.filter(text => text !== 'go')
+  }
 
   if (STUCK.test(pick)) {
     // the pick waits for the person: `go` and its intake would only be refused again

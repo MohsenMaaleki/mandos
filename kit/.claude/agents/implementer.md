@@ -30,7 +30,7 @@ You build one task. The leader gives you a path like `.tasks/<ID>.md`.
   `GATE=NOT RUN`; the leader asks or the advisor decides. If you make a non-obvious default, fallback, or edge-case
   choice not spelled out in the task file, log `ASSUMPTION: <choice> (instead of <alternative>)` in `.tasks/<ID>.notes.md`.
 - UI tasks (spec has `## UI / UX` or task touches screens/components): read `DESIGN.md` (or `docs/design-system.md`)
-  and follow `.claude/skills/factory-ui/SKILL.md` (plus the optional `impeccable` skill when installed); use existing
+  and follow `.claude/skills/factory-ui/SKILL.md` (or `.agents/skills/factory-ui/SKILL.md`, plus the optional `impeccable` skill when installed); use existing
   design tokens/primitives, implement every required state (`loading`/`empty`/`error`/`disabled`/`overflow`), and give
   interactive controls accessible roles/labels plus the `testID`s a device/web check needs. Never drive the device
   or a browser yourself; the leader's device-tester / web-tester does that.

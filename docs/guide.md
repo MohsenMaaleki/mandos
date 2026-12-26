@@ -668,8 +668,8 @@ yours (KEEP), so merge each `.new` file by hand.
 Work in your own private repo with everything committed. The client gets a copy made by the export, never the repo.
 - `python scripts/factory.py export ../client-copy` (history mode, the default; needs `pip install git-filter-repo`):
   a fresh clone of the current branch, rewritten so every kit path is gone from every commit: the manifest's files
-  plus `.claude/`, `.factory/`, `.githooks/`, `.tasks/`, `docs/specs/`, `CLAUDE.md`, `AGENTS.md`, `REVIEW.md`,
-  `.worktreeinclude`, `.mcp.json`, `.factory.json`. Commits that only touched kit files disappear and
+  plus `.claude/`, `.agents/`, `.agent/`, `.gemini/`, `.factory/`, `.githooks/`, `.tasks/`, `docs/specs/`, `CLAUDE.md`,
+  `AGENTS.md`, `GEMINI.md`, `.cursorrules`, `REVIEW.md`, `.worktreeinclude`, `.mcp.json`, `.factory.json`. Commits that only touched kit files disappear and
   task IDs leave the commit subjects; authors, dates and the order of your code changes stay.
 - `--mode snapshot` (files only, no history) or `--mode squash` (one commit, `--message "..."`); `--branch <b>`;
   `--test "<cmd>"` runs the client's tests in the copy.

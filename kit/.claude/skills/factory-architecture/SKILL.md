@@ -2,7 +2,7 @@
 name: factory-architecture
 description: Write or refresh docs/architecture.md, the one report of how this project is built - its parts, data, boundaries and how it runs - with the design problems found, ranked, each with what it should be instead. Use once per project before the first spec, when `factory.py architecture` says MISSING or STALE, or when asked to review the architecture.
 argument-hint: "[refresh]"
-allowed-tools: Bash(python *), Bash(python3 *), Bash(git *)
+allowed-tools: Bash(python *), Bash(python3 *), Bash(py *), Bash(git *)
 ---
 
 You are the leader. The reader of this report is every later spec: it says what exists, so a spec doesn't guess,

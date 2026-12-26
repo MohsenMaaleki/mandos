@@ -16,6 +16,27 @@ jobs:
         run: python3 kit/scripts/factory.py manifest --check
       - name: Template workflow is valid YAML
         run: python3 -c "import sys, yaml; yaml.safe_load(open('kit/.github/workflows/factory-gate.yml'))"
+      - name: Skills, agents, and factory.py pass strict YAML and Python 3.9 AST checks
+        run: |
+          python3 -c '
+          import ast, pathlib, re, sys, yaml
+          sys.path.insert(0, "kit/scripts")
+          import factory
+          src = pathlib.Path("kit/scripts/factory.py").read_text(encoding="utf-8")
+          ast.parse(src, filename="kit/scripts/factory.py", feature_version=(3, 9))
+          for p in sorted(list(pathlib.Path("kit/.claude/skills").glob("*/SKILL.md")) + list(pathlib.Path("kit/.claude/agents").glob("*.md"))):
+              t = p.read_text(encoding="utf-8")
+              m = re.match(r"^---\n(.*?\n)---\n", t, re.S)
+              assert m, f"missing frontmatter in {p}"
+              meta = yaml.safe_load(m.group(1))
+              assert isinstance(meta, dict) and meta.get("name") and meta.get("description"), f"invalid frontmatter in {p}"
+              if p.parent.parent.name == "skills":
+                  pt = factory._render_portable_skill(t, p.parent.name)
+                  pm = re.match(r"^---\n(.*?\n)---\n", pt, re.S)
+                  pmeta = yaml.safe_load(pm.group(1))
+                  assert isinstance(pmeta, dict) and "allowed-tools" not in pmeta, f"portable skill leak in {p}"
+                  assert "$0" not in pt and "$ARGUMENTS" not in pt, f"unexpanded placeholder in {p}"
+          '
       - name: The mods' manifests and the marketplace file are valid JSON
         run: python3 -c "import json; [json.load(open(f)) for f in ('.claude-plugin/marketplace.json', 'mods/question-timeout/.claude-plugin/plugin.json', 'mods/question-timeout/hooks/hooks.json', 'mods/next-step/.claude-plugin/plugin.json', 'mods/next-step/hooks/hooks.json')]"
       - name: Nothing personal (the word list is a repository secret, never in the repo)

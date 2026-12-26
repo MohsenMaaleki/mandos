@@ -3,5 +3,6 @@
 .tasks/*.md
 .tasks/.gitignore
 .factory.json
+.claude/settings.local.json
 .env
 .env.local

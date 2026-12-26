@@ -1,14 +1,16 @@
-# Using mandos with any harness (Codex, Gemini CLI, Cursor, generic)
+# Using mandos with any harness (Antigravity `agy` CLI, Codex, Gemini CLI, Cursor, generic)
 
-Mandos splits into two layers recorded in `.factory/kit.json` (`layers`):
+Mandos splits into three progressive layers recorded in `.factory/kit.json` (`layers`):
 
-- **Core (harness-neutral):** `scripts/gate.sh`, `scripts/gate*.cmd`, `scripts/verify.cmd`, `scripts/box.sh`, `scripts/box/`,
-  `scripts/web.sh`, `scripts/device.sh`, `scripts/adb.sh`, `scripts/factory.py`, `scripts/selftest.sh`,
-  `.githooks/` (`pre-commit`, `pre-merge-commit`, `commit-msg`), `.github/workflows/factory-gate.yml`,
-  `.factory/leader.md`, `AGENTS.factory.md`, `docs/specs/_TEMPLATE.md`, `docs/DESIGN.template.md`, `REVIEW.md`,
-  and `.worktreeinclude`.
-- **Claude Code adapter:** `.claude/` (`settings.factory.json`, `unattended.json`, `agents/`, `skills/`, `.gitignore`),
-  `CLAUDE.factory.md`, `scripts/hook.sh`, and `scripts/launch-leader.sh`.
+- **Level 1 — Gate safety net (`gate`, 16 files, `--gate-only` / `--tier gate`):** `scripts/gate.sh`, `scripts/gate*.cmd`,
+  `scripts/verify.cmd`, `scripts/box.sh`, `scripts/box/`, `scripts/factory.py`, `scripts/.gitattributes`, `.githooks/`
+  (`pre-commit`, `pre-merge-commit`, `commit-msg`, `.gitattributes`), and `.github/workflows/factory-gate.yml`.
+- **Level 2 — Harness-neutral core (`core`, 26 files, `--core-only` / `--tier core`):** everything in `gate`, plus
+  `scripts/web.sh`, `scripts/device.sh`, `scripts/adb.sh`, `scripts/selftest.sh`, `.factory/leader.md`,
+  `AGENTS.factory.md`, `docs/specs/_TEMPLATE.md`, `docs/DESIGN.template.md`, `REVIEW.md`, and `.worktreeinclude`.
+- **Level 3 — Claude Code adapter (`claude`, +24 files = 50 total, `--tier full` default):** `.claude/`
+  (`settings.factory.json`, `unattended.json`, `agents/`, `skills/`, `.gitignore`), `CLAUDE.factory.md`,
+  `scripts/hook.sh`, and `scripts/launch-leader.sh`.
 
 ## Guarantees that hold in every harness
 
@@ -16,8 +18,8 @@ Mandos splits into two layers recorded in `.factory/kit.json` (`layers`):
 |---|---|
 | Signed gate stamp before any commit | `scripts/gate.sh` + `.githooks/pre-commit` |
 | Task `Owns:` scope enforcement | `scripts/gate.sh` (`class=owns` via `factory.py check-owns <ID>`) |
-| Review validity on task commits | `.githooks/commit-msg` (`factory.py check-commit`) |
-| No AI attribution trailers (Claude, Codex, Gemini, Cursor, Copilot) | `.githooks/commit-msg` |
+| Review validity on task commits (including `.tasks/*.review.md` on disk) | `.githooks/commit-msg` (`factory.py check-commit` + `review-record`) |
+| No AI attribution trailers (Claude, Antigravity/`agy`, Codex, Gemini, Cursor, Copilot) | `.githooks/commit-msg` |
 | No silent scanner suppressions or source escape hatches | `scripts/gate.sh` + `.githooks/commit-msg` + CI |
 | Offline container execution & signed dependency installs | `scripts/box.sh` + `scripts/gate.sh` |
 | Localhost-only headless web UI & mobile checks | `scripts/web.sh` + `scripts/device.sh` |
@@ -35,13 +37,34 @@ Claude Code adds fast feedback and optional UI mods on top of the same core guar
 | `Stop` | Sends the leader back once when a cloud session, the device lock or an autopilot run was left open. |
 | `PermissionDenied` | Logs each call auto mode refused to `.tasks/denials.md`. |
 
-Without them (any other harness) nothing is checked before a tool call; the gate, the git hooks and CI still are.
+Without Claude Code hooks, the gate, git hooks, and CI still enforce every guarantee — and **Google Antigravity (`agy` CLI / IDE / App)** can also enable workspace `PreToolUse` + `SessionStart` protojson hooks in `.agents/hooks.json` via `adapter agy --write --hooks`.
 
-## Setup for Codex, Gemini CLI, Cursor, or a generic harness
+## Google Antigravity (`agy` CLI, IDE & App) — standalone or side-by-side with Claude Code
 
-1. Create `.factory.json` with your `"harness"` (`"codex"`, `"gemini"`, `"cursor"`, or `"generic"`) and `"box"` + `"box_mode"` (`"ship"` for fast host task gates + Docker at ship/deps/probes, `"strict"` for full container lockdown, or `"off"` when no container is used; legacy `"no_box": "<reason>"` also works):
+Antigravity discovers `AGENTS.md` and `GEMINI.md` (capped at 24 KB per file), portable skills under `.agents/skills/*/SKILL.md` (requiring strict YAML frontmatter), and lifecycle hooks in `.agents/hooks.json`.
+
+### Option A: Side-by-side in the same repository (Claude Code + `agy` CLI)
+Keep the full 50-file install so Claude Code keeps `.claude/` while `agy` CLI gets `AGENTS.md`, portable `.agents/skills/factory-*/SKILL.md` (with `$0` / `$ARGUMENTS` and `allowed-tools` cleaned automatically), and optional `.agents/hooks.json`:
+
+```bash
+python scripts/factory.py adapter agy --write --hooks
+python scripts/factory.py trust
+python scripts/factory.py trust --accept
+```
+- Claude Code reads `CLAUDE.md` + `.claude/skills/` and ignores `.agents/`; `agy` CLI reads `AGENTS.md` + `.agents/skills/` (and `.agents/hooks.json` if `--hooks` was passed).
+- Future `python scripts/factory.py upgrade "<path to mandos>/kit" --apply` runs automatically refresh `.agents/skills/factory-*/SKILL.md` whenever `.agents/skills/` is present.
+- To launch `agy` with all mapped `read_only_dirs` passed as `--add-dir`: `python scripts/factory.py dirs --launch --agy`.
+- To use `agy` CLI as an automated cross-model reviewer from Claude Code (or vice versa), set `"second_opinion_cmd": "agy --disable-slash-commands -p < \"$FACTORY_PROMPT\""` in `.factory.json`.
+- **Windows sandbox note:** Under `agy --sandbox` on Windows, MSYS2 Git Bash (`usr\bin\bash.exe`) cannot initialize inside the Windows AppContainer (`0xC0000022`), so approve `bash scripts/gate.sh` and `git commit` to run outside the terminal sandbox on Windows.
+
+### Option B: Standalone `agy` CLI (`--core-only`)
+Follow the steps below with `"harness": "agy"` (or `"antigravity"`) and `python scripts/factory.py adapter agy --write --hooks`.
+
+## Setup for Antigravity (`agy`), Codex, Gemini CLI, Cursor, or a generic harness
+
+1. Create `.factory.json` with your `"harness"` (`"agy"`, `"codex"`, `"gemini"`, `"cursor"`, or `"generic"`) and `"box"` + `"box_mode"` (`"ship"` for fast host task gates + Docker at ship/deps/probes, `"strict"` for full container lockdown, or `"off"` when no container is used; legacy `"no_box": "<reason>"` also works):
    ```json
-   { "harness": "codex", "box": "node", "box_mode": "ship", "models_preset": "balanced", "gate_attempts": 3 }
+   { "harness": "agy", "box": "node", "box_mode": "ship", "models_preset": "balanced", "gate_attempts": 3 }
    ```
 2. Install core files only (skips `.claude/`, `CLAUDE.factory.md`, `scripts/hook.sh`, `scripts/launch-leader.sh`):
    ```bash
@@ -49,13 +72,14 @@ Without them (any other harness) nothing is checked before a tool call; the gate
    git config core.hooksPath .githooks
    ```
    *(If you use both Claude Code and another harness in the same repo, omit `--core-only` so both layers stay installed.)*
-3. Generate or update `AGENTS.md` (user text outside `<!-- mandos:start --> ... <!-- mandos:end -->` is preserved):
+3. Generate or update `AGENTS.md` and portable `.agents/skills/factory-*/SKILL.md` (user text outside `<!-- mandos:start --> ... <!-- mandos:end -->` is preserved; add `--hooks` on `agy` to also write `.agents/hooks.json`):
    ```bash
    python scripts/factory.py adapter --write
    ```
-   - **Codex / Cursor:** read `AGENTS.md` natively at repo root.
+   - **Antigravity (`agy` CLI / IDE / App):** reads `AGENTS.md`, `GEMINI.md`, `.agents/skills/factory-*/SKILL.md`, and optional `.agents/hooks.json` (`adapter agy --write --hooks`).
+   - **Codex / Cursor:** read `AGENTS.md` and `.agents/skills/factory-*/SKILL.md` natively at repo root.
    - **Gemini CLI:** reads `AGENTS.md` (or add `@AGENTS.md` to `GEMINI.md`).
-   - **Claude Code + another harness:** keep `CLAUDE.md` and add `@AGENTS.md` if you share rules.
+   - **Claude Code + another harness:** keep `CLAUDE.md` (add `@AGENTS.md` only if you put custom project rules outside the `<!-- mandos:start -->` block in `AGENTS.md`).
 4. Put your stack's commands in `scripts/gate.cmd`, `scripts/gate.deps.cmd` and `scripts/gate.full.cmd`: one line each,
    `&&`-joined, with a test runner that prints test names ([guide.md](guide.md) §6 has a line per stack). As shipped they
    hold an Expo/pnpm example.
@@ -76,22 +100,23 @@ Without them (any other harness) nothing is checked before a tool call; the gate
    bash scripts/box.sh install
    bash scripts/gate.sh --check
    python scripts/factory.py doctor
+   git add -A
+   # On Windows only: record executable bits before stamping so the stamped tree matches the index
+   # git update-index --chmod=+x .githooks/pre-commit .githooks/pre-merge-commit .githooks/commit-msg scripts/*.sh
    FACTORY_UNLOCK=1 bash scripts/gate.sh init && git add -A && git commit -m "chore: add mandos"
    ```
-   On Windows, run `git add -A && git update-index --chmod=+x .githooks/pre-commit .githooks/pre-merge-commit .githooks/commit-msg scripts/*.sh`
-   before the last line: git there doesn't record the executable bit by itself, and macOS and Linux skip a hook without it.
-   When `"harness"` is not `"claude"`, `doctor` skips Claude-only binary/settings/mod checks and verifies core files,
-   `AGENTS.md`, git hooks, gate tools, Docker/box, and trust locks.
+   When `"harness"` is not `"claude"`, `doctor` skips Claude-only binary/settings/mod checks (unless the full Claude layer is also installed side-by-side) and verifies core files,
+   `AGENTS.md`, git hooks, gate tools, Docker/box, extensions, and trust locks.
 
 ## Abstract model tiers (`frontier` / `strong` / `fast`)
 
 Presets (`balanced`, `quality`, `economy`) assign every role an abstract capability tier, mapped per harness:
 
-| Tier | `claude` | `codex` / `gemini` / `cursor` / `generic` |
-|---|---|---|
-| `frontier` | `fable` | `frontier` *(pin your preferred model ID in `.factory.json` `"models"`)* |
-| `strong` | `opus` | `strong` |
-| `fast` | `sonnet` | `fast` |
+| Tier | `claude` | `agy` (`antigravity`) | `codex` / `gemini` / `cursor` / `generic` |
+|---|---|---|---|
+| `frontier` | `fable` | `neon` *(Gemini 4 Neon)* | `frontier` *(pin your preferred model ID in `.factory.json` `"models"`)* |
+| `strong` | `opus` | `carbon` *(Gemini 4 Carbon)* | `strong` |
+| `fast` | `sonnet` | `hydrogen` *(Gemini 4 Hydrogen)* | `fast` |
 
 `fable` is Claude Code's alias for the most capable Claude model, a tier above `opus`. Only the `quality` preset uses it;
 without access to it, stay on `balanced` or give the role another model.

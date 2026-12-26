@@ -2,7 +2,7 @@
 name: factory-security
 description: Run an on-demand security audit anytime (whole repo, since a commit/tag, or on a specific folder/module) without tying it to a feature build — combines deterministic scans, a fresh security-reviewer pass with direct leader verification, optional live API probes, and `.factory/findings.md` tracking.
 argument-hint: "[<path> | --since <sha|tag>] [--probe]"
-allowed-tools: Bash(python *), Bash(python3 *), Bash(git *), Bash(bash scripts/box.sh check*), Bash(bash scripts/box.sh status), Bash(bash scripts/box.sh probe *)
+allowed-tools: Bash(python *), Bash(python3 *), Bash(py *), Bash(git *), Bash(bash scripts/box.sh check*), Bash(bash scripts/box.sh status), Bash(bash scripts/box.sh probe *)
 ---
 
 You are the leader (`/effort high`). Run a dedicated, read-only security audit on demand so routine `S0`/`S1`

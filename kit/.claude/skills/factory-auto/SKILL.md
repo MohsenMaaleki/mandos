@@ -1,6 +1,6 @@
 ---
 name: factory-auto
-description: Autopilot - build feature after feature with nobody watching. For each one in the queue (all = every unbuilt spec in the backlog's suggested order, or a list the human gives): intake with timed questions, build every task, ship, open a stacked PR, then the next. Use when the human says "/factory-auto all", "build all features", "autopilot", or asks to run the backlog unattended; also to continue an autopilot run after compaction or a restart.
+description: "Autopilot - build feature after feature with nobody watching. For each one in the queue (all = every unbuilt spec in the backlog's suggested order, or a list the human gives): intake with timed questions, build every task, ship, open a stacked PR, then the next. Use when the human says '/factory-auto all', 'build all features', 'autopilot', or asks to run the backlog unattended; also to continue an autopilot run after compaction or a restart."
 argument-hint: "[all | <feature> <feature> ... | status | stop] [--max <n>]"
 ---
 
@@ -34,7 +34,7 @@ them, never AskUserQuestion, never hand them a chore. Everything else follows `.
    reached), stop autopilot: write the reason under `Stopped:` in AUTOPILOT.md and print the morning report — never
    pass `--force` unattended. Otherwise set `Current: <f>` in AUTOPILOT.md.
 2. **Intake**. A queued spec that already says `Status: approved` skips only the question round: still archive the
-   previous feature's `.tasks/T*`, `.tasks/DECISIONS.md`, and `.tasks/CARRY.md` into `.tasks/archive/`, write a fresh `.tasks/STATE.md`
+   previous feature's `.tasks/T*` and `.tasks/DECISIONS.md` into `.tasks/archive/` (keep `.tasks/CARRY.md` in place so open carry items persist across features), write a fresh `.tasks/STATE.md`
    for `<f>`, set the spec's `BASE:` to the current `HEAD` (the stack moved since approval), and write
    `.tasks/REALITY.md` and `.tasks/<f>.checks.md` as intake's verdict step does, before building. Otherwise
    `/factory-intake docs/specs/<f>.md` with these changes: the question batch goes out in plain

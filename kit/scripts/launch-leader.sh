@@ -142,10 +142,10 @@ printf '@echo off\r\ncd /d "%%~dp0.."\r\nclaude %s--name %s "%s"\r\n' "$ADD" "$N
 printf '#!/usr/bin/env bash\ncd "$(dirname "$0")/.." && exec claude %s--name %s "%s"\n' "$ADD" "$NAME" "$PROMPT" > "$WT/.tasks/start-leader.sh"
 WTW="$WT"; command -v cygpath >/dev/null 2>&1 && WTW="$(cygpath -w "$WT")"
 if [ -n "${FACTORY_NO_WINDOW:-}" ]; then OPEN=()
-elif command -v wt.exe >/dev/null 2>&1; then OPEN=(wt.exe -w new nt --title "$NAME" -d "$WTW" cmd /k "$WTW\\.tasks\\start-leader.cmd")
+elif command -v wt.exe >/dev/null 2>&1; then OPEN=(wt.exe -w new nt --title "$NAME" -d "$WTW" cmd /k ".tasks\\start-leader.cmd")
 elif [ "$(uname -s)" = Darwin ]; then OPEN=(osascript -e "tell application \"Terminal\" to do script \"bash '$WT/.tasks/start-leader.sh'\"")
 elif [ -n "${TMUX:-}" ]; then OPEN=(tmux new-window -n "$NAME" bash "$WT/.tasks/start-leader.sh")
-elif command -v cmd.exe >/dev/null 2>&1; then OPEN=(cmd.exe /c start "$NAME" cmd /k "$WTW\\.tasks\\start-leader.cmd")
+elif command -v cmd.exe >/dev/null 2>&1; then OPEN=(cmd.exe /c start "$NAME" /D "$WTW" cmd /k ".tasks\\start-leader.cmd")
 else OPEN=(); fi
 SUMMARY="name=$NAME worktree=$WT branch=$BR"
 MANUAL="open a terminal and run:  cd \"$WT\" && claude $ADD--name $NAME \"$PROMPT\""

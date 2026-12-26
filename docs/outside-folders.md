@@ -32,8 +32,9 @@ Claude Code lets a session read a folder outside the repository only when that f
 directories. Start sessions that need the data with an `--add-dir` for each folder:
 
 ```
-python scripts/factory.py dirs --launch                                          # starts claude
-python scripts/factory.py dirs --launch --settings .claude/unattended.json       # a run nobody watches
+python scripts/factory.py dirs --launch                                          # starts claude (or agy when "harness": "agy")
+python scripts/factory.py dirs --launch --agy                                    # explicitly starts Antigravity `agy` CLI
+python scripts/factory.py dirs --launch --settings .claude/unattended.json       # a Claude run nobody watches
 ```
 
 `dirs --launch` passes each path to `claude` as one real argument, so it works the same in bash, Git Bash, zsh and
@@ -51,7 +52,9 @@ A folder added with `--add-dir` is writable like the repository; in `acceptEdits
 asking. The rule `dirs set` writes, `Edit(//d/models/**)` in `.claude/settings.local.json`, is what makes it
 read-only for Claude's file tools. The spelling matters: Claude Code matches Windows paths as
 `//<drive letter in lower case>/...`, and a rule written as `//D:/models/**` never matches. Shell commands are
-covered separately: the guard refuses an agent's shell write outside the repository.
+covered separately: the guard refuses an agent's shell write outside the repository. When you genuinely need to
+copy one built artifact or fixture from the repository into a mapped folder, use the human-gated command
+`python scripts/factory.py dirs copy-in <name> <src> [<dest-rel>] [--overwrite]` (prompts once for approval).
 
 ## Tests
 
@@ -71,5 +74,6 @@ with `missing_dirs` didn't run the tests that need that data.
 | FAIL, would be committed | a local file is not ignored by git |
 | FAIL, unusable path | a quote, shell character, trailing separator or whole drive in a path that was edited by hand |
 
-`.claude/settings.local.json` is one of the files whose changes you approve, so after `dirs set` the leader also
-asks you for `trust ok`.
+The `Edit(//...)` deny rule written by `dirs set` in `.claude/settings.local.json` is automatically exempted from
+the trust hash so mapping a read-only folder does not trigger `TRUST=CHANGED` churn (broad or risky rules in
+`.claude/settings.local.json` still require `trust ok`).

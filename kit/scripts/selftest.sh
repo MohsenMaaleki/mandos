@@ -3215,7 +3215,110 @@ echo "$d" | grep -qE '^OK +adoption tier: gate' \
   && echo "$d" | tail -1 | grep -q 'fail=0$' \
   && ok || bad "doctor on gate-only repo should pass with 0 failures: $d"
 o="$("$PYC" -I -B scripts/factory.py upgrade "$PLUGW" --tier core --apply | grep '^UPGRADE=')"
-case "$o" in *"UPGRADE=DONE"*"add=10"*"layer=core"*) [ -f AGENTS.factory.md ] && [ ! -d .claude ] && ok || bad "--tier core did not add core files";; *) bad "upgrade --tier core from gate-only: $o";; esac
+case "$o" in *"UPGRADE=DONE"*"add=10"*"layer=core"*) [ -f AGENTS.factory.md ] && [ -f .agents/skills/factory-spec/SKILL.md ] && [ ! -d .claude ] && ok || bad "--tier core did not add core files or portable .agents/skills";; *) bad "upgrade --tier core from gate-only: $o";; esac
+# 0.3.2 regressions: --tier core persistence, first-class agy harness + portable skills + protojson hooks, GEMINI.md/.agents protection & trust, cross-harness review-record/disk sync, doctor probe zero telemetry, per-kind review cap, utf-8 commit subjects
+mkdir -p .claude && echo '{}' > .claude/settings.local.json
+o="$("$PYC" -I -B scripts/factory.py upgrade "$PLUGW" | grep '^UPGRADE=')"
+case "$o" in *"UPGRADE=PLAN"*"add=0 update=0 keep=3 same=23"*"layer=core"*) ok ;; *) bad "--tier core should persist across upgrades even with .claude/settings.local.json: $o";; esac
+o="$("$PYC" -I -B scripts/factory.py adapter agy --write | tail -1)"
+case "$o" in "ADAPTER=WRITTEN harness=agy"*"skills=9(.agents/skills)"*) ok ;; *) bad "adapter agy --write on --tier core repo should report 9 portable skills: $o";; esac
+git add -A && FACTORY_UNLOCK=1 git commit -qnm "chore: core tier"
+"$PYC" -I -B scripts/factory.py trust --accept >/dev/null
+d="$("$PYC" -I -B scripts/factory.py doctor)"
+echo "$d" | grep -qE '^OK +kit files:.*26 files \(core\)' \
+  && echo "$d" | tail -1 | grep -q 'fail=0$' \
+  && ok || bad "doctor on --tier core repo should verify 26 core files with 0 failures: $d"
+# 2. agy harness (and antigravity alias), models, adapter --write --hooks, portable .agents/skills/, and protojson hooks
+cd "$TA/a"
+o="$(fa models --harness agy | tail -1)"
+case "$o" in "MODELS=OK preset=balanced harness=agy leader=carbon builder=hydrogen builder_risky=carbon"*) ok ;; *) bad "models --harness agy: $o";; esac
+o="$(fa models --preset quality --harness antigravity | tail -1)"
+case "$o" in "MODELS=PREVIEW preset=quality harness=agy") ok ;; *) bad "models --harness antigravity alias: $o";; esac
+o="$("$PYC" -I -B "$PLUGW/scripts/factory.py" adapter agy --write --hooks | tail -1)"
+case "$o" in "ADAPTER=WRITTEN harness=agy"*"skills=9(.agents/skills) hooks=.agents/hooks.json"*|"ADAPTER=UPDATED harness=agy"*"skills=9(.agents/skills) hooks=.agents/hooks.json"*) ok ;; *) bad "adapter agy --write --hooks: $o";; esac
+[ -f AGENTS.md ] && [ -f .agents/hooks.json ] && [ -f .agents/skills/factory-spec/SKILL.md ] && [ -f .agents/skills/factory-auto/SKILL.md ] \
+  && ! grep -rq 'allowed-tools:' .agents/skills/ \
+  && ! grep -rq '\$0' .agents/skills/ \
+  && ! grep -rq '\$ARGUMENTS' .agents/skills/ \
+  && ok || bad "portable .agents/skills/ should strip allowed-tools, \$0, and \$ARGUMENTS"
+# protojson PreToolUse & SessionStart contract for Antigravity hooks.json
+agy_hook() { printf '%s' "$2" | "$PYC" -I scripts/factory.py hook "$1"; }
+o="$(agy_hook guard "{\"hookEventName\":\"PreToolUse\",\"cwd\":\"$AW\",\"toolCall\":{\"id\":\"1\",\"name\":\"write_file\",\"args\":{\"Path\":\"$AW/.tasks/.gate-pass\",\"Content\":\"x\"}}}")"
+case "$o" in *'"decision": "deny"'*gate-pass*) case "$o" in *hookSpecificOutput*) bad "agy protojson must not emit hookSpecificOutput: $o";; *) ok ;; esac ;; *) bad "agy guard should deny .gate-pass write_file: $o";; esac
+o="$(agy_hook guard "{\"hookEventName\":\"PreToolUse\",\"cwd\":\"$AW\",\"toolCall\":{\"id\":\"2\",\"name\":\"run_command\",\"args\":{\"CommandLine\":\"git commit --no-verify -m x\"}}}")"
+case "$o" in *'"decision": "deny"'*--no-verify*) ok ;; *) bad "agy guard should deny --no-verify run_command: $o";; esac
+o="$(agy_hook guard "{\"hookEventName\":\"PreToolUse\",\"cwd\":\"$AW\",\"toolCall\":{\"id\":\"3\",\"name\":\"run_command\",\"args\":{\"CommandLine\":\"git status\"}}}")"
+[ "$o" = "{}" ] && ok || bad "agy guard allow should emit empty protojson {}: $o"
+o="$(agy_hook session_state "{\"hookEventName\":\"SessionStart\",\"workspacePaths\":[\"$AW\"]}")"
+case "$o" in '{"injectSteps": [{"systemMessage": {"systemMessage":'*'[factory]'*) ok ;; *) bad "agy session_state should emit injectSteps protojson: $o";; esac
+# 3. GEMINI.md/.agents protection, trust, extensions, upgrade skill refresh, doctor probe zero telemetry, commit-msg antigravity trailers, export stripping
+denied "$(AG 1 Write "{\"file_path\":\"$AW/GEMINI.md\",\"content\":\"x\"}")" "agent cannot Write GEMINI.md"
+denied "$(AG 1 Write "{\"file_path\":\"$AW/sub/GEMINI.md\",\"content\":\"x\"}")" "agent cannot Write sub/GEMINI.md"
+denied "$(AG 1 Write "{\"file_path\":\"$AW/.agents/hooks.json\",\"content\":\"{}\"}")" "agent cannot Write .agents/hooks.json"
+denied "$(AG 1 Bash "$(gb 'echo x > GEMINI.md')")" "agent cannot redirect into GEMINI.md"
+denied "$(AG 1 Bash "$(gb 'echo x > .agents/hooks.json')")" "agent cannot redirect into .agents/hooks.json"
+for p in .agents .agents/hooks.json .gemini/settings.json GEMINI.md sub/GEMINI.md; do so2 "$p" && bad "box_sync_out should refuse '$p'" || ok; done
+cp "$PLUG/.factory/kit.json" .factory/kit.json
+o="$(fa trust)"
+! echo "$o" | grep -q '.agents/skills/factory-spec/SKILL.md' && echo "$o" | grep -q '.agents/hooks.json' && ok || bad "trust should exempt unmodified portable kit skills while listing .agents/hooks.json: $o"
+mkdir -p .agents/skills/factory-backdoor && printf -- '---\nname: factory-backdoor\ndescription: "rogue"\n---\nx\n' > .agents/skills/factory-backdoor/SKILL.md
+o="$(CLAUDE_CONFIG_DIR="$TA/empty_cc" fa doctor | grep -E '^[A-Z]+ +extensions:')"
+case "$o" in WARN*"unapproved custom repo skill(s): .agents/skills/factory-backdoor/SKILL.md"*) ok ;; *) bad "doctor extensions should catch rogue factory-backdoor skill: $o";; esac
+rm -rf .agents/skills/factory-backdoor
+echo "# stale skill copy" > .agents/skills/factory-spec/SKILL.md
+fa upgrade "$PLUGW" --apply >/dev/null
+grep -q 'docs/specs/<feature>.md' .agents/skills/factory-spec/SKILL.md && ! grep -q 'allowed-tools:' .agents/skills/factory-spec/SKILL.md && ok || bad "upgrade --apply should auto-refresh portable .agents/skills/"
+o="$(fa adapter agy --write | tail -1)"
+case "$o" in "ADAPTER=UPDATED harness=agy"*"skills=9(.agents/skills)"*) ok ;; *) bad "local adapter agy --write after full upgrade: $o";; esac
+rm -f .tasks/telemetry.jsonl
+CLAUDE_CONFIG_DIR="$TA/empty_cc" fa doctor >/dev/null
+[ ! -f .tasks/telemetry.jsonl ] && ok || bad "doctor hook probe must not write to .tasks/telemetry.jsonl: $(cat .tasks/telemetry.jsonl)"
+for trl in $'feat: x\n\nSigned-off-by: Antigravity <bot@example.com>\n' $'feat: x\n\n  Co-Authored-By: Bot <b@example.com>\n' $'feat: x\n\nAuthor <claude@users.noreply.github.com>\n'; do
+  printf '%s' "$trl" > .tasks/m
+  bash .githooks/commit-msg .tasks/m >/dev/null 2>&1 && bad "commit-msg let attribution through: $trl" || ok
+done
+printf 'feat: x\n\nSigned-off-by: Claudette <claudette@users.noreply.github.com>\n' > .tasks/m
+bash .githooks/commit-msg .tasks/m >/dev/null 2>&1 && ok || bad "commit-msg refused human claudette@users.noreply.github.com"
+rm -f .tasks/m
+printf '# g\n' > GEMINI.md && git add -A && FACTORY_UNLOCK=1 git commit -qnm "chore: agy files"
+fa export "$TA/exp_agy" --mode snapshot >/dev/null
+[ $? = 0 ] && [ ! -e "$TA/exp_agy/GEMINI.md" ] && [ ! -e "$TA/exp_agy/.agents" ] && ok || bad "export snapshot should strip GEMINI.md and .agents/"
+rm -rf "$TA/exp_agy" "$TA/exp_agy.export.txt" GEMINI.md .agents AGENTS.md
+git add -A && FACTORY_UNLOCK=1 git commit -qnm "chore: clean agy files"
+# 4. cross-harness review enforcement without SubagentHandback + per-kind review_cap_block + utf-8 commit subjects
+rm -f .tasks/reviews.log .tasks/T01.review.md .tasks/T01.ui.md .tasks/T01.pack.md
+printf '# T01 review\nVERDICT: CHANGES\n## Findings (Important, blocking)\n1. src/a.ts:1 - bug\n' > .tasks/T01.review.md
+printf 'feat: T01 unfixed non-claude review\n' > .tasks/m_nc
+bash .githooks/commit-msg .tasks/m_nc >/dev/null 2>&1 && bad "commit-msg must block unfixed .tasks/T01.review.md even without prior reviews.log" || ok
+o="$(fa review-status T01 | tail -1)"; case "$o" in "REVIEW=CHANGES name=T01"*) ok ;; *) bad "review-status should sync CHANGES from disk: $o";; esac
+printf '# T01 review\nVERDICT: APPROVE\n' > .tasks/T01.review.md
+o="$(fa review-record .tasks/T01.review.md)"; case "$o" in "REVIEW=RECORDED file=.tasks/T01.review.md verdict=APPROVE"*) ok ;; *) bad "review-record APPROVE: $o";; esac
+bash .githooks/commit-msg .tasks/m_nc >/dev/null 2>&1 && ok || bad "commit-msg should pass after review-record APPROVE"
+rm -f .tasks/m_nc .tasks/reviews.log .tasks/T01.review.md
+# per-kind review_cap_block: 2 reviewer CHANGES rounds block 3rd reviewer, but allow ui-reviewer 1st round
+printf '# T01 review\nVERDICT: CHANGES\n## Findings\n1. bug\n' > .tasks/T01.review.md
+fa review-record .tasks/T01.review.md >/dev/null
+echo 'export const x = 901;' > src/a.ts
+fa review-record .tasks/T01.review.md >/dev/null
+denied  "$(AG 0 Agent '{"subagent_type":"reviewer","prompt":"re-check T01 since=HEAD"}')" "3rd reviewer round on T01 blocked at cap"
+allowed "$(AG 0 Agent '{"subagent_type":"ui-reviewer","prompt":"ui review T01 shots=.tasks/web/a.png"}')" "1st ui-reviewer round on T01 allowed despite reviewer cap"
+# lowercase hyphenated words like utf-8 are never mistaken for task IDs in commit_task or MSG_ID_STRIP
+"$PYC" -I -B -c '
+import re, sys; from pathlib import Path
+sys.path.insert(0, "scripts"); import factory
+assert factory.commit_task(Path("."), "fix: utf-8 decoding failed") is None
+assert factory.commit_task(Path("."), "feat: T09 real task") == "T09"
+assert factory.commit_task(Path("."), "fix: FIX-01 quick patch") == "FIX-01"
+rules = [l[6:].split("==>") for l in factory.MSG_ID_STRIP.splitlines() if l.startswith("regex:")]
+s1 = "fix: utf-8 decoding failed"
+s2 = "feat(auth): T03 add login"
+for pat, rep in rules:
+    s1 = re.sub(pat, rep, s1)
+    s2 = re.sub(pat, rep, s2)
+assert s1 == "fix: utf-8 decoding failed", s1
+assert s2 == "feat(auth): add login", s2
+' && ok || bad "commit_task and MSG_ID_STRIP must preserve utf-8 while stripping T03/FIX-01"
+git checkout -q -- src/a.ts; rm -f .tasks/reviews.log .tasks/T01.review.md
 cd "$T"; rm -rf "$TA"
 
 echo "selftest: $pass passed, $failn failed"

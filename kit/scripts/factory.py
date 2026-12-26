@@ -8,7 +8,8 @@
   python factory.py doctor                           DOCTOR=PASS|WARN|FAIL: kit files, Claude Code version, hooks, tools
   python factory.py upgrade <new-kit-dir> [--apply] [--gate-only | --core-only | --tier <gate|core|full>] [--harness <name>]
                                                      update unchanged kit files; locally changed ones get <file>.new
-  python factory.py adapter [<harness>] [--write]    render or write the harness-neutral AGENTS.md adapter (claude|codex|gemini|cursor|generic)
+  python factory.py adapter [<harness>] [--write] [--hooks]
+                                                     render or write AGENTS.md + portable .agents/skills/ (+ optional .agents/hooks.json; claude|agy|codex|gemini|cursor|generic)
   python factory.py check-owns <ID>                  OWNS=OK|FAIL: verify dirty files match .tasks/<ID>.md Owns (used by gate.sh)
   python factory.py check-commit <msg-file>          verify review validity for a commit message carrying a task ID (used by commit-msg hook)
   python factory.py log-session --role <r> --in <n> --out <n> [--task <ID>] [--model <m>] [--wall <sec>] [--fix]
@@ -51,6 +52,8 @@
   python factory.py review-status <ID|feature>       REVIEW=VALID|CHANGES|VOID|NONE: does an approved review cover the current code?
   python factory.py review-waive <ID|feature> [--kind review|sec|ui] --why "<reason>"
                                                      waive an open false-alarm CHANGES review with a logged code rationale
+  python factory.py review-record <.tasks/name.{review,sec,ui}.md>
+                                                     record a review file's verdict into .tasks/reviews.log (for non-Claude harnesses)
   python factory.py carry [list [--all] | add "<file:line - fix>" [--from <ID>] | done <C#> [--in <ID>] | drop <C#> --why "<reason>"]
                                                      .tasks/CARRY.md: non-blocking review items folded into the next task or pre-ship sweep
   python factory.py second-opinion <name> [--base <sha>]  run optional .factory.json "second_opinion_cmd" on .tasks/<name>.pack.md + diff; refused while `trust` is not OK
@@ -62,9 +65,9 @@
                                                      does each `## Invariants` test draw generated inputs (or count its cases)? the ledger docs/invariants.md
   python factory.py cost-trend                       one row per shipped feature from its .cost.md: minutes and output per task over time
   python factory.py models [--preset <name>] [--harness <name>]   the model each role runs on ("models_preset" + "models" in .factory.json)
-  python factory.py dirs [--env | --args | --args0 | --launch [<claude args>...] | set <name> "<path>" | unset <name> | sync | copy-in <name> <src> [<dest>] [--overwrite]]
+  python factory.py dirs [--env | --args | --args0 | --launch [--agy] [<args>...] | set <name> "<path>" | unset <name> | sync | copy-in <name> <src> [<dest>] [--overwrite]]
                                                      outside folders the project reads ("read_only_dirs"): this machine's paths, their write block,
-                                                     and `--launch`: start `claude` with an --add-dir for each (works in bash, Git Bash, zsh, PowerShell)
+                                                     and `--launch`: start `claude` (or `agy`) with an --add-dir for each (works in bash, Git Bash, zsh, PowerShell)
   python factory.py probe-approve .tasks/probe/<name>.mjs|.js|.py   the human's yes for one remote probe script against "probe_url"
   python factory.py evidence <feature>               .tasks/evidence/<feature>/index.html: device results, screenshots, recordings, state diagram
 
@@ -404,20 +407,20 @@ def lint(path):
 
 # ------------------------------------------------------------------ hooks
 
-PROTECTED = (".githooks/", ".husky/", ".github/", ".claude/", ".factory/", ".impeccable/", ".mcp.json", ".gitignore", ".gitattributes", ".factory.json",
+PROTECTED = (".githooks/", ".husky/", ".github/", ".claude/", ".agents/", ".agent/", ".gemini/", ".factory/", ".impeccable/", ".mcp.json", ".gitignore", ".gitattributes", ".factory.json",
              ".factory.local.json",
              "scripts/gate.sh", "scripts/gate.cmd", "scripts/gate.full.cmd", "scripts/gate.deps.cmd", "scripts/gate.model.cmd", "scripts/verify.cmd", "scripts/box.sh", "scripts/box/",
              "scripts/factory.py", "scripts/hook.sh", "scripts/adb.sh", "scripts/device.sh", "scripts/web.sh", "scripts/launch-leader.sh", "scripts/selftest.sh", ".git/", ".semgrepignore", ".gitleaksignore",
              ".gitleaks.toml", "semgrep.yml", ".semgrep.yml", ".semgrep.yaml", ".semgrep/", ".pre-commit-config.yaml", "osv-scanner.toml",
              # the files that steer every session (the trust list's own files): an agent that could write them could instruct the leader
-             "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".cursorrules", ".vscode/settings.json", ".vscode/tasks.json", "REVIEW.md",
+             "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md", ".cursorrules", ".vscode/settings.json", ".vscode/tasks.json", "REVIEW.md",
              # the spec holds the acceptance checks a builder is judged by
              "docs/specs/",
              # the project's durable decisions and its architecture report: specs are written from them
              "docs/decisions.md", "docs/decisions-archive.md", "docs/architecture.md", "docs/kit-notes.md")
-# The same kind of file anywhere in the tree: Claude Code also reads a CLAUDE.md in a sub-folder.
+# The same kind of file anywhere in the tree: Claude Code and Antigravity also read instruction files in sub-folders.
 # A .factory.json in a sub-folder would look like a second repository root to the kit's tools.
-STEER_NAMES = {".gitattributes", "claude.md", "claude.local.md", "agents.md", ".cursorrules", ".factory.json"}
+STEER_NAMES = {".gitattributes", "claude.md", "claude.local.md", "agents.md", "gemini.md", ".cursorrules", ".factory.json"}
 STAMP = ".tasks/.gate-pass"
 _HOOK_AGENT = False  # set by hook(): was the current hook call made by an agent (fail closed) or the leader (fail open)
 # Agents' shell commands: no network tools, no containers; with a box, project code runs only through the kit's scripts.
@@ -978,9 +981,11 @@ def commit_task(root, message):
     ids = known_tasks(root)
 
     def known(t):
-        return t in ids or (root / ".tasks" / f"{t}.md").is_file()
+        return (t in ids or (root / ".tasks" / f"{t}.md").is_file()
+                or any((root / ".tasks" / f"{t}.{k}.md").is_file() for k in ("review", "sec", "ui")))
     if lead and known(lead):
         return lead
+    lead_fallback = lead if (lead and re.fullmatch(r"T\d{2,}|[A-Z][A-Z0-9]*-\d+", lead)) else None
     for text in (subject, message or ""):
         found = []
         for t in ID_RE.findall(text):
@@ -989,8 +994,8 @@ def commit_task(root, message):
         if len(found) == 1:
             return found[0]
         if found:
-            return lead  # more than one real task named and none leads the subject: not this check's to guess
-    return lead
+            return lead_fallback  # more than one real task named and none leads the subject: not this check's to guess
+    return lead_fallback
 
 
 def commit_message(root, cmd):
@@ -2760,8 +2765,8 @@ def shell_check(root, cmd, cwd=None, depth=0):
                 "script, say in your findings file that it is ready, and stop; the leader runs it and hands you the output.")
     # The kit's own files run with the leader's rights (hooks, the gate, this guard): agents may read them, never write them.
     kit = (r"(?:\./)?(?:scripts/(?:gate\.sh|gate\.cmd|gate\.full\.cmd|gate\.deps\.cmd|gate\.model\.cmd|verify\.cmd|box\.sh|box/\S*|factory\.py|hook\.sh|adb\.sh|"
-           r"device\.sh|web\.sh|launch-leader\.sh|selftest\.sh)|\.githooks(?:/\S*)?|\.husky(?:/\S*)?|\.claude(?:/\S*)?|\.github(?:/\S*)?|\.factory(?:/\S*)?|\.factory\.json|\.mcp\.json"
-           r"|CLAUDE\.md|CLAUDE\.local\.md|AGENTS\.md|\.cursorrules|REVIEW\.md|\.vscode/(?:settings|tasks)\.json|docs/specs(?:/\S*)?)")
+           r"device\.sh|web\.sh|launch-leader\.sh|selftest\.sh)|\.githooks(?:/\S*)?|\.husky(?:/\S*)?|\.claude(?:/\S*)?|\.agents(?:/\S*)?|\.agent(?:/\S*)?|\.gemini(?:/\S*)?|\.github(?:/\S*)?|\.factory(?:/\S*)?|\.factory\.json|\.mcp\.json"
+           r"|CLAUDE\.md|CLAUDE\.local\.md|AGENTS\.md|GEMINI\.md|\.cursorrules|REVIEW\.md|\.vscode/(?:settings|tasks)\.json|docs/specs(?:/\S*)?)")
     writes = (r">{1,2}\s*[\"']?(?:[^\s\"';|&]*/)?" + kit + r"|\btee\s+(?:-\w+\s+)*[\"']?(?:[^\s\"';|&]*/)?" + kit + r"|\bsed\s+(?:-\w+\s+)*-\w*i|\bperl\s+-\w*i"
               r"|(?:^|[;&|(`]|\bsudo\s|\bxargs\s)\s*(?:cp|mv|ln|rm|chmod|chown|truncate|install|dd|touch|patch|unlink|rsync)\b")
     kit_named = re.compile(r"(?:^|[\s'\"=/(:<>{,])" + kit + r"(?:$|[\s'\";|&)},])", re.I)  # no case on Windows and macOS disks
@@ -3358,23 +3363,55 @@ def hook(name):
     # The call's own folder first (a worktree is its own checkout), then the session's project, then the repository this
     # script is installed in: an agent that changed into another folder is still judged by this repository's rules.
     global _HOOK_AGENT
+    is_agy = isinstance(inp, dict) and (
+        "toolCall" in inp
+        or ("hookEventName" in inp and "hook_event_name" not in inp)
+        or ("workspacePaths" in inp and "tool_name" not in inp)
+    )
+    ws_paths = inp.get("workspacePaths") if is_agy else None
+    eff_cwd = (inp.get("cwd") or (ws_paths[0] if isinstance(ws_paths, list) and ws_paths and isinstance(ws_paths[0], str) else None)) if is_agy else inp.get("cwd")
     agent = bool(inp.get("agent_id"))
     _HOOK_AGENT = agent  # set before anything below can raise (resolving this file, reading the roots): an agent's call fails closed
     here = Path(__file__).resolve().parent.parent
     proj = os.environ.get("CLAUDE_PROJECT_DIR")
-    root = ((guard_root(inp["cwd"]) if inp.get("cwd") else None) or (guard_root(proj) if proj else None)
+    root = ((guard_root(eff_cwd) if eff_cwd else None) or (guard_root(proj) if proj else None)
             or (here if (here / ".factory.json").is_file() else None))
     if not root:
+        if is_agy:
+            sys.stdout.buffer.write(b"{}")
         return
     t = str(inp.get("agent_type") or "").split(":")[-1]
     kind = "reviewer" if t in ("reviewer", "security-reviewer", "ui-reviewer") else t
     out = None
+    log_tool = str(inp.get("tool_name") or "?")
 
     def deny(reason):
+        if is_agy:
+            return {"decision": "deny", "reason": "[factory] " + reason}
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[factory] " + reason}}
 
     if name == "guard":
-        tool, ti = inp.get("tool_name", ""), inp.get("tool_input") or {}
+        if is_agy:
+            tc = inp.get("toolCall") if isinstance(inp.get("toolCall"), dict) else {}
+            tc_name = str(tc.get("name") or "").strip().lower()
+            tc_args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+            log_tool = tc_name or "?"
+            if tc_name in ("run_command", "bash"):
+                tool = "Bash"
+                ti = {"command": str(tc_args.get("CommandLine") or tc_args.get("command") or tc_args.get("Command") or "")}
+            elif tc_name in ("write_file", "write_to_file", "create_file"):
+                tool = "Write"
+                ti = {"file_path": str(tc_args.get("Path") or tc_args.get("TargetFile") or tc_args.get("file_path") or ""),
+                      "content": str(tc_args.get("Content") or tc_args.get("CodeContent") or tc_args.get("content") or "")}
+            elif tc_name in ("edit_file", "replace_file_content", "multi_replace_file_content"):
+                tool = "Edit"
+                ti = {"file_path": str(tc_args.get("Path") or tc_args.get("TargetFile") or tc_args.get("file_path") or ""),
+                      "old_string": str(tc_args.get("Target") or tc_args.get("TargetContent") or "")}
+            else:
+                tool, ti = tc_name, tc_args
+        else:
+            tool, ti = inp.get("tool_name", ""), inp.get("tool_input") or {}
+            log_tool = str(tool or "?")
         if tool in ("Edit", "Write", "NotebookEdit"):
             raw_fp = norm(ti.get("file_path") or ti.get("notebook_path") or "")
             rel = rel_path(root, raw_fp)
@@ -3420,7 +3457,7 @@ def hook(name):
                        "anything, and the guard can't read it.")
         elif tool in ("Bash", "PowerShell"):
             cmd = str(ti.get("command") or "")
-            m = agent_git_refusal(cmd, root, inp.get("cwd")) if agent else None
+            m = agent_git_refusal(cmd, root, eff_cwd) if agent else None
             if re.search(r"--no-veri[a-z]*\b", cmd) or commit_skips_hooks(cmd):
                 out = deny("--no-verify, its short form -n on `git commit`, and anything that points git away from this repository's "
                            "hooks (a hooks path, GIT_CONFIG_* or GIT_DIR on the command) are blocked: the gate is the evidence.")
@@ -3432,7 +3469,7 @@ def hook(name):
             elif m:
                 out = deny(f"`git {m}` is the leader's job. Agents run read-only git (status, diff, log, show...), `git add`, `git restore` and `git checkout -- <path>`; return your one-line result.")
             elif agent:
-                reason = shell_check(root, cmd, inp.get("cwd"))
+                reason = shell_check(root, cmd, eff_cwd)
                 out = deny(reason) if reason else None
             else:
                 reason = review_block(root, cmd) or leader_owns_block(root, cmd) or leader_external_kit_block(root, cmd)
@@ -3504,8 +3541,11 @@ def hook(name):
                          "items below (never deferred/nit sections), say why in one line, write `Next feature:` and `Alternatives:` "
                          "in .tasks/STATE.md, and ask the human to reply `go`.\n" + bl)
         if text.strip():
-            out = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext":
-                   f"[factory] State recovered from disk after {inp.get('source', 'startup')}. {nxt}\n" + text[:12000]}}
+            msg_body = f"[factory] State recovered from disk after {inp.get('source', 'startup')}. {nxt}\n" + text[:12000]
+            if is_agy:
+                out = {"injectSteps": [{"systemMessage": {"systemMessage": msg_body}}]}
+            else:
+                out = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": msg_body}}
     elif name == "permission_denied":  # auto mode refused a call: keep a line, so the leader and the human can see what and why
         ti = inp.get("tool_input") or {}
         what = str(ti.get("command") or ti.get("file_path") or ti.get("url") or "").replace("\n", " ")[:120]
@@ -3522,12 +3562,18 @@ def hook(name):
         reason = stop_check(root, inp)
         out = {"decision": "block", "reason": "[factory] " + reason} if reason else None
     if out:
-        if name == "guard" and isinstance(out.get("hookSpecificOutput"), dict) and out["hookSpecificOutput"].get("permissionDecision") == "deny":
-            log_telemetry(root, "hook", hook="guard", who=(t or ("agent" if agent else "leader")),
-                          tool=str(inp.get("tool_name") or "?"), why=str(out["hookSpecificOutput"].get("permissionDecisionReason") or ""))
+        if name == "guard":
+            if isinstance(out.get("hookSpecificOutput"), dict) and out["hookSpecificOutput"].get("permissionDecision") == "deny":
+                log_telemetry(root, "hook", hook="guard", who=(t or ("agent" if agent else "leader")),
+                              tool=log_tool, why=str(out["hookSpecificOutput"].get("permissionDecisionReason") or ""))
+            elif out.get("decision") == "deny":
+                log_telemetry(root, "hook", hook="guard", who=(t or ("agent" if agent else "leader")),
+                              tool=log_tool, why=str(out.get("reason") or ""))
         elif name == "subagent_stop" and out.get("decision") == "block":
             log_telemetry(root, "hook", hook="subagent_stop", who=(t or "agent"), tool="SubagentStop", why=str(out.get("reason") or ""))
         sys.stdout.buffer.write(json.dumps(out, ensure_ascii=False).encode("utf-8"))
+    elif is_agy:
+        sys.stdout.buffer.write(b"{}")
 
 
 # ------------------------------------------------------------------ kit: manifest, doctor, upgrade
@@ -3603,26 +3649,42 @@ def normalize_tier(raw):
     return TIER_ALIASES.get(s)
 
 
+def has_claude_adapter_files(root):
+    return (root / ".claude" / "settings.factory.json").is_file() or (root / "scripts" / "hook.sh").is_file()
+
+
 def effective_adoption_tier(root, cfg=None):
     """Resolve the repo's adoption tier: 'gate' (Level 1 Safety Net), 'core' (Level 2 Structured Delivery), or 'full'
     (Level 3 Full Factory). Returns None when .factory.json 'adoption_tier' has an invalid value."""
     cfg = factory_cfg(root) if cfg is None else cfg
     if "adoption_tier" in cfg and str(cfg.get("adoption_tier") or "").strip():
         return normalize_tier(cfg.get("adoption_tier"))
-    if (root / MANIFEST).is_file() and (root / "scripts" / "gate.sh").is_file() \
-            and not (root / "scripts" / "hook.sh").is_file() and not (root / ".claude").is_dir() \
-            and not (root / "AGENTS.factory.md").is_file() and not (root / ".factory" / "leader.md").is_file():
-        return "gate"
-    if str(cfg.get("harness") or "claude").strip().lower() != "claude" and not (root / ".claude").is_dir():
+    has_claude = has_claude_adapter_files(root)
+    if (root / MANIFEST).is_file() and (root / "scripts" / "gate.sh").is_file() and not has_claude:
+        if not (root / "AGENTS.factory.md").is_file() and not (root / ".factory" / "leader.md").is_file():
+            return "gate"
+        return "core"
+    if harness_name(root) != "claude" and not has_claude:
         return "core"
     return "full"
 
 
 def find_bash():
     import shutil
-    for c in (os.environ.get("CLAUDE_CODE_GIT_BASH_PATH"), shutil.which("bash"),
-              r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files\Git\usr\bin\bash.exe"):
-        if c and os.path.isfile(c) and "system32" not in c.lower():  # System32\bash.exe is WSL, not Git Bash
+    cands = [os.environ.get("CLAUDE_CODE_GIT_BASH_PATH")]
+    if os.name == "nt":
+        for base in (os.environ.get("ProgramW6432"), os.environ.get("ProgramFiles"), r"C:\Program Files",
+                     os.path.join(os.environ.get("LOCALAPPDATA") or "", "Programs")):
+            if base:
+                cands += [os.path.join(base, "Git", "bin", "bash.exe"), os.path.join(base, "Git", "usr", "bin", "bash.exe")]
+        git_exe = shutil.which("git")
+        if git_exe:
+            gd = Path(git_exe).resolve().parent.parent
+            cands += [str(gd / "bin" / "bash.exe"), str(gd / "usr" / "bin" / "bash.exe")]
+    cands.append(shutil.which("bash"))
+    cands += [r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files\Git\usr\bin\bash.exe"]
+    for c in cands:
+        if c and os.path.isfile(c) and not any(x in c.lower() for x in ("system32", "windowsapps")):  # skip WSL stubs
             return c
     return None
 
@@ -3655,6 +3717,24 @@ def write_lf(p, text):
         f.write(text)
 
 
+def _sha256_text(text):
+    import hashlib
+    return hashlib.sha256(text.replace("\r\n", "\n").encode("utf-8")).hexdigest()
+
+
+def _render_portable_skill(text, skill_name=""):
+    """Render `.claude/skills/<name>/SKILL.md` into a harness-neutral `.agents/skills/<name>/SKILL.md`."""
+    s = text.replace("\r\n", "\n")
+    fm = re.match(r"^(---\n)(.*?\n)(---\n)", s, re.S)
+    if fm:
+        hdr = re.sub(r"(?m)^allowed-tools:[ \t]*[^\n]*\n", "", fm.group(2))
+        s = fm.group(1) + hdr + fm.group(3) + s[fm.end():]
+    arg0 = "docs/specs/<feature>.md" if skill_name == "factory-intake" else "<feature>"
+    s = s.replace("$ARGUMENTS", "<arguments>")
+    s = re.sub(r"\$0\b", arg0, s)
+    return s
+
+
 def kit_manifest(kit, check=False, version=None):
     if (kit / ".factory.json").is_file():
         return "MANIFEST=ERROR this folder is a project (.factory.json); run it in the kit folder", 3
@@ -3674,18 +3754,23 @@ def kit_manifest(kit, check=False, version=None):
     layers = {"gate": sorted(p for p in files if GATE_ONLY_RE.match(p)),
               "core": sorted(p for p in files if not CLAUDE_ONLY_RE.match(p)),
               "claude": sorted(p for p in files if CLAUDE_ONLY_RE.match(p))}
+    portable_skills = {
+        f".agents/skills/{p.split('/')[2]}/SKILL.md": _sha256_text(_render_portable_skill(read(kit / p), p.split("/")[2]))
+        for p in sorted(files) if re.match(r"^\.claude/skills/factory-[^/]+/SKILL\.md$", p)
+    }
     if check:
         of = old.get("files") or {}
         diff = sorted(set(files) ^ set(of)) + sorted(p for p in files if of.get(p) not in (None, files[p]))
         diff += [] if mods == (old.get("mods") or {}) else ["mods"]
         diff += [] if layers == (old.get("layers") or {}) else ["layers"]
+        diff += [] if portable_skills == (old.get("portable_skills") or {}) else ["portable_skills"]
         if old and not diff:
             return f"MANIFEST=OK version={old.get('version')} files={len(files)}", 0
         return f"MANIFEST=STALE {', '.join(diff[:10]) or 'no manifest'}: run `python scripts/factory.py manifest`", 1
     cc = version_tuple(run(["claude", "--version"], timeout=30)[1])
     data = {"kit": "mandos", "version": version or old.get("version") or "0",
             "tested_with": ".".join(map(str, cc)) if cc else old.get("tested_with") or "",
-            "editable": EDITABLE, "layers": layers, "files": files, "mods": mods}
+            "editable": EDITABLE, "layers": layers, "portable_skills": portable_skills, "files": files, "mods": mods}
     write_lf(kit / MANIFEST, json.dumps(data, indent=1) + "\n")
     return f"MANIFEST=WRITTEN version={data['version']} files={len(files)}", 0
 
@@ -3711,7 +3796,17 @@ def probe_stamp(root, script):
 
 def lock_dir():
     """The per-user folder that holds the kit's state outside every repository: the signing key, the device lock."""
-    return Path(os.environ.get("FACTORY_LOCK_DIR") or (Path(os.environ.get("HOME") or Path.home()) / ".factory"))
+    raw = os.environ.get("FACTORY_LOCK_DIR")
+    if raw:
+        if os.name == "nt":
+            s = norm(raw)
+            m = re.match(r"^/([a-zA-Z])(/.*)?$", s)
+            if m:
+                raw = m.group(1) + ":" + (m.group(2) or "/")
+            elif s == "/tmp" or s.startswith("/tmp/"):
+                raw = norm(tempfile.gettempdir()).rstrip("/") + s[4:]
+        return Path(raw)
+    return Path(os.environ.get("HOME") or Path.home()) / ".factory"
 
 
 def gate_key(create=False):
@@ -3911,13 +4006,14 @@ _OPTIONAL_DOC_PATHS = {
     ".factory/findings.md", ".factory/checks.md", ".factory/flaky.txt", ".factory/escape-allow.txt",
     ".factory/trust.json", ".factory/skills.json", ".factory/leader.md", ".factory/kit.json",
     ".factory.json", ".factory.local.json", ".claude/settings.json", ".claude/settings.local.json",
-    ".claude/settings.factory.json", ".claude/unattended.json", "scripts/verify.cmd", "scripts/gate.model.cmd",
-    "DESIGN.md", "PRODUCT.md", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "REVIEW.md",
+    ".claude/settings.factory.json", ".claude/unattended.json", ".agents/hooks.json", ".agent/hooks.json",
+    ".gemini/settings.json", "scripts/verify.cmd", "scripts/gate.model.cmd",
+    "DESIGN.md", "PRODUCT.md", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md", "REVIEW.md",
 }
 _DOC_PATH_PREFIXES = (
     "scripts/", "src/", "app/", "apps/", "lib/", "packages/", "services/", "server/", "client/",
     "backend/", "frontend/", "tools/", "bin/", "config/", "tests/", "test/", "docs/",
-    ".githooks/", ".husky/", ".github/", ".claude/",
+    ".githooks/", ".husky/", ".github/", ".claude/", ".agents/", ".agent/", ".gemini/",
 )
 _DOC_FILE_EXT_RE = re.compile(
     r"\.(?:py|ts|tsx|js|jsx|mjs|cjs|sh|cmd|ps1|rs|go|java|kt|swift|rb|php|c|cc|cpp|h|hpp|cs|sql|toml|yaml|yml|json|md|html|css|scss|vue|svelte)$",
@@ -3928,16 +4024,32 @@ _CMD_PATH_RE = re.compile(
     r"[\"']?(?:\./)?((?:scripts|tools|bin|\.githooks|\.husky)/[A-Za-z0-9_./\-]+)"
 )
 KNOWN_CLAUDE_PLUGINS = {"question-timeout", "next-step", "secskills-core", "impeccable"}
+_KIT_HOOK_CMD_RE = re.compile(r"(?:^|[\s\"'/$\\])(?:\.\./|\./)?scripts/(?:hook\.sh|factory\.py[ \t]+hook)\b")
+
+
+def _portable_skill_map(root, man=None):
+    man = (load_json(root / MANIFEST) or {}) if man is None else (man or {})
+    ps = dict(man.get("portable_skills") or {})
+    cs = root / ".claude" / "skills"
+    kit_files = (man.get("files") or {}) if isinstance(man, dict) else {}
+    if cs.is_dir():
+        for sk in sorted(cs.glob("factory-*/SKILL.md")):
+            rel_c = norm(sk.relative_to(root))
+            if not kit_files or kit_files.get(rel_c) == file_hash(sk):
+                ps.setdefault(f".agents/skills/{sk.parent.name}/SKILL.md",
+                              _sha256_text(_render_portable_skill(read(sk), sk.parent.name)))
+    return ps
 
 
 def instruction_drift(root):
-    """Return `(checked_docs, drift_warnings)` scanning CLAUDE.md, CLAUDE.local.md, AGENTS.md, and REVIEW.md for stale
-    backticked repo-relative file/script references and untracked CLAUDE.local.md overrides."""
+    """Return `(checked_docs, drift_warnings)` scanning CLAUDE.md, CLAUDE.local.md, AGENTS.md, GEMINI.md, and REVIEW.md
+    for stale backticked repo-relative file/script references and untracked CLAUDE.local.md overrides."""
     notes, seen, docs = [], set(), []
     has_claude_dir = (root / ".claude").is_dir()
+    has_agents_dir = (root / ".agents").is_dir()
     if (root / "CLAUDE.local.md").is_file() and git(root, "ls-files", "--error-unmatch", "--", "CLAUDE.local.md")[0] != 0:
         notes.append("CLAUDE.local.md is present and untracked (overrides CLAUDE.md locally)")
-    for doc_name in ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "REVIEW.md"):
+    for doc_name in ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md", "REVIEW.md"):
         fp = root / doc_name
         if not fp.is_file():
             continue
@@ -3952,17 +4064,21 @@ def instruction_drift(root):
                 cm = _CMD_PATH_RE.match(raw)
                 if cm:
                     cands.append(cm.group(1))
-                elif " " not in raw and "/" in raw and not any(ch in raw for ch in "<>*?${}|;=@\"'\\"):
+                elif (" " not in raw and "/" in raw and not raw.startswith("@")
+                      and not re.match(r"^[^/]+@[^/]+:", raw)
+                      and not any(ch in raw for ch in "<>*?${}|;=\"'\\")):
                     cleaned = re.sub(r"(?::\d+(?::\d+)?|#.*)?$", "", raw).lstrip("./")
                     cands.append(cleaned)
                 for cand in cands:
                     cand = cand.rstrip("/")
                     if not cand or "/" not in cand or ".." in cand.split("/"):
                         continue
-                    if cand.startswith(("http:", "https:", ".tasks/", ".worktrees/", "node_modules/", ".agents/",
+                    if cand.startswith(("http:", "https:", ".tasks/", ".worktrees/", "node_modules/",
                                         "feat/", "fix/", "chore/", "refs/", "origin/", "p/")):
                         continue
                     if not has_claude_dir and cand.startswith(".claude/"):
+                        continue
+                    if not has_agents_dir and cand.startswith(".agents/"):
                         continue
                     if cand in _OPTIONAL_DOC_PATHS:
                         continue
@@ -3977,67 +4093,97 @@ def instruction_drift(root):
     return docs, notes
 
 
-def third_party_extensions(root, man, tstate):
-    """Inspect repo settings hooks, custom repo skills, and installed global Claude plugins for active hooks outside kit trust."""
+def third_party_extensions(root, man, tstate, include_claude_global=True):
+    """Inspect repo settings/hooks files, custom repo skills, and installed global Claude plugins for active hooks outside kit trust."""
     warns, passive, custom_skills, hook_plugins = [], [], [], []
-    for rel in (".claude/settings.json", ".claude/settings.local.json"):
+
+    def check_handler(rel, ev, h):
+        if not isinstance(h, dict):
+            return
+        htype = str(h.get("type") or "command").strip()
+        cmd = str(h.get("command") or "").strip()
+        if htype != "command":
+            warns.append(f"non-kit hook in {rel} ({ev}): type={htype}")
+        elif cmd and not _KIT_HOOK_CMD_RE.search(cmd):
+            warns.append(f"non-kit hook in {rel} ({ev}): {cmd[:60]}")
+
+    for rel in (".claude/settings.json", ".claude/settings.local.json", ".gemini/settings.json"):
         s = load_json(root / rel)
         hooks = s.get("hooks") if isinstance(s, dict) and isinstance(s.get("hooks"), dict) else {}
         for ev, groups in hooks.items():
             for grp in (groups if isinstance(groups, list) else []):
                 if not isinstance(grp, dict):
                     continue
-                for h in (grp.get("hooks") if isinstance(grp.get("hooks"), list) else []):
-                    if not isinstance(h, dict):
+                if isinstance(grp.get("hooks"), list):
+                    for h in grp["hooks"]:
+                        check_handler(rel, ev, h)
+                elif "command" in grp or "type" in grp:
+                    check_handler(rel, ev, grp)
+    for rel in (".agents/hooks.json", ".agent/hooks.json"):
+        s = load_json(root / rel)
+        if not isinstance(s, dict):
+            continue
+        for hname, spec in s.items():
+            if not isinstance(spec, dict) or spec.get("enabled") is False:
+                continue
+            for ev, entries in spec.items():
+                if ev == "enabled" or not isinstance(entries, list):
+                    continue
+                for entry in entries:
+                    if not isinstance(entry, dict):
                         continue
-                    cmd = str(h.get("command") or "").strip()
-                    if cmd and "hook.sh" not in cmd:
-                        warns.append(f"non-kit hook in {rel} ({ev}): {cmd[:60]}")
-    kit_files = set((man or {}).get("files") or {})
-    for base_rel in (".claude/skills", ".agents/skills"):
+                    if isinstance(entry.get("hooks"), list):
+                        for h in entry["hooks"]:
+                            check_handler(rel, f"{hname}.{ev}", h)
+                    elif "command" in entry or "type" in entry:
+                        check_handler(rel, f"{hname}.{ev}", entry)
+    kit_files = (man or {}).get("files") or {}
+    ps_map = _portable_skill_map(root, man)
+    for base_rel in (".claude/skills", ".agents/skills", ".agent/skills"):
         sd = root / base_rel
         if not sd.is_dir():
             continue
         for sk in sorted(sd.glob("*/SKILL.md")):
             srel = norm(sk.relative_to(root))
-            sname = sk.parent.name
-            if srel in kit_files or (base_rel == ".agents/skills" and sname.startswith("factory-")):
+            sh = file_hash(sk)
+            if (srel in kit_files and kit_files[srel] == sh) or (srel in ps_map and ps_map[srel] == sh):
                 continue
             if srel not in custom_skills:
                 custom_skills.append(srel)
     if custom_skills and tstate != "OK":
         warns.append(f"unapproved custom repo skill(s): {', '.join(custom_skills[:5])}")
-    rec = load_json(claude_home() / "plugins" / "installed_plugins.json") or {}
-    plugins = rec.get("plugins") if isinstance(rec.get("plugins"), dict) else rec
-    cache = claude_home() / "plugins" / "cache"
-    for pid, val in (plugins.items() if isinstance(plugins, dict) else ()):
-        if not val:
-            continue
-        pname = str(pid).split("@")[0].strip()
-        if not pname or pname in KNOWN_CLAUDE_PLUGINS:
-            continue
-        entries = val if isinstance(val, list) else ([val] if isinstance(val, dict) else [])
-        if entries and all(isinstance(e, dict) and e.get("enabled") is False for e in entries):
-            continue
-        folders = []
-        for e in entries:
-            if isinstance(e, dict):
-                p = e.get("installPath") or e.get("readFromFolder") or e.get("path")
-                if p and Path(str(p)).is_dir():
-                    folders.append(Path(str(p)))
-        if not folders and cache.is_dir():
-            folders.extend(d for d in cache.glob(f"*/{pname}/*") if d.is_dir())
-        has_hooks = False
-        for f in folders:
-            pj = load_json(f / ".claude-plugin" / "plugin.json") or {}
-            if pj.get("hooks") or (f / "hooks" / "hooks.json").is_file() \
-                    or ((f / "hooks").is_dir() and any(x.is_file() for x in (f / "hooks").rglob("*"))):
-                has_hooks = True
-                break
-        (hook_plugins if has_hooks else passive).append(pname)
-    if hook_plugins:
-        warns.append("third-party global plugin(s) with hooks outside repo trust: "
-                     + ", ".join(sorted(set(hook_plugins))[:6]))
+    if include_claude_global:
+        rec = load_json(claude_home() / "plugins" / "installed_plugins.json") or {}
+        plugins = rec.get("plugins") if isinstance(rec.get("plugins"), dict) else rec
+        cache = claude_home() / "plugins" / "cache"
+        for pid, val in (plugins.items() if isinstance(plugins, dict) else ()):
+            if not val:
+                continue
+            pname = str(pid).split("@")[0].strip()
+            if not pname or pname in KNOWN_CLAUDE_PLUGINS:
+                continue
+            entries = val if isinstance(val, list) else ([val] if isinstance(val, dict) else [])
+            if entries and all(isinstance(e, dict) and e.get("enabled") is False for e in entries):
+                continue
+            folders = []
+            for e in entries:
+                if isinstance(e, dict):
+                    p = e.get("installPath") or e.get("readFromFolder") or e.get("path")
+                    if p and Path(str(p)).is_dir():
+                        folders.append(Path(str(p)))
+            if not folders and cache.is_dir():
+                folders.extend(d for d in cache.glob(f"*/{pname}/*") if d.is_dir())
+            has_hooks = False
+            for f in folders:
+                pj = load_json(f / ".claude-plugin" / "plugin.json") or {}
+                if pj.get("hooks") or (f / "hooks" / "hooks.json").is_file() \
+                        or ((f / "hooks").is_dir() and any(x.is_file() for x in (f / "hooks").rglob("*"))):
+                    has_hooks = True
+                    break
+            (hook_plugins if has_hooks else passive).append(pname)
+        if hook_plugins:
+            warns.append("third-party global plugin(s) with hooks outside repo trust: "
+                         + ", ".join(sorted(set(hook_plugins))[:6]))
     return warns, sorted(set(passive)), custom_skills
 
 
@@ -4054,13 +4200,15 @@ def doctor(root):
         tier = "full"
     elif tier == "gate":
         add("OK", "adoption tier", "gate (Level 1 Safety Net: stamped gate, git hooks, box, and CI; upgrade with `--core-only` or `--tier full` when ready)")
-    raw_h = str(cfg.get("harness") or "claude").strip().lower()
+    raw_h = harness_name(root)
+    has_claude_layer = has_claude_adapter_files(root)
     is_claude = raw_h == "claude"
-    is_claude_full = is_claude and tier == "full"
+    is_claude_full = (is_claude or has_claude_layer) and tier == "full"
     if raw_h not in HARNESSES:
         add("FAIL", "harness", f"unknown harness '{raw_h}' in .factory.json (choose {', '.join(HARNESSES)})")
     elif not is_claude:
-        add("OK", "harness", f"{raw_h} (core guarantees enforced by gate.sh, .githooks/, box.sh, and CI; Claude-only hooks skipped)")
+        dual_txt = "; Claude Code layer also installed" if has_claude_layer and tier == "full" else "; Claude-only hooks skipped"
+        add("OK", "harness", f"{raw_h} (core guarantees enforced by gate.sh, .githooks/, box.sh, and CI{dual_txt})")
 
     man = load_json(root / MANIFEST)
     if not man:
@@ -4071,7 +4219,7 @@ def doctor(root):
             gate_set = set((man.get("layers") or {}).get("gate") or [p for p in all_files if GATE_ONLY_RE.match(p)])
             files = {p: h for p, h in all_files.items() if p in gate_set}
             layer_note = " (gate)"
-        elif not is_claude and not (root / ".claude").is_dir():
+        elif tier == "core" or (not is_claude and not has_claude_layer):
             core_set = set((man.get("layers") or {}).get("core") or [p for p in all_files if not CLAUDE_ONLY_RE.match(p)])
             files = {p: h for p, h in all_files.items() if p in core_set}
             layer_note = " (core)" if len(files) < len(all_files) else ""
@@ -4158,16 +4306,19 @@ def doctor(root):
             else "file tools stay in the repo, kit files are read-only to Edit, the guard fails closed")
         for level, what, detail in permission_report(root, sjs, v):
             add(level, what, detail)
-        if (root / "AGENTS.md").is_file() and (root / "CLAUDE.md").is_file() and not re.search(r"@(?:\./)?AGENTS\.md\b", read(root / "CLAUDE.md")):
+        if (root / "AGENTS.md").is_file() and (root / "CLAUDE.md").is_file() \
+                and _text_outside_adapter(read(root / "AGENTS.md")) \
+                and not re.search(r"@(?:\./)?AGENTS\.md\b", read(root / "CLAUDE.md")):
             add("WARN", "AGENTS.md", "Claude Code reads CLAUDE.md and skips AGENTS.md when both exist, so its rules don't reach the agents. Put a line "
                 "`@AGENTS.md` in CLAUDE.md, or move what still matters into CLAUDE.md and delete the copy")
+        probe_env = {"FACTORY_DOCTOR_PROBE": "1"}
         probe_deny = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": norm(root),
                                  "tool_input": {"file_path": norm(root / STAMP), "content": "x"}}).encode()
-        rc_d, out_d = run(["bash", str(root / "scripts" / "hook.sh"), "guard"], cwd=root, stdin=probe_deny, timeout=30)
+        rc_d, out_d = run(["bash", str(root / "scripts" / "hook.sh"), "guard"], cwd=root, stdin=probe_deny, timeout=30, env=probe_env)
         deny_ok = '"deny"' in out_d
         probe_allow = json.dumps({"hook_event_name": "PreToolUse", "agent_id": "doctor-probe", "tool_name": "Bash",
                                   "cwd": norm(root), "tool_input": {"command": "git status"}}).encode()
-        rc_a, out_a = run(["bash", str(root / "scripts" / "hook.sh"), "guard"], cwd=root, stdin=probe_allow, timeout=30)
+        rc_a, out_a = run(["bash", str(root / "scripts" / "hook.sh"), "guard"], cwd=root, stdin=probe_allow, timeout=30, env=probe_env)
         allow_ok = rc_a == 0 and '"deny"' not in out_a
         if deny_ok and allow_ok:
             add("OK", "hook script", "denies a stamp write and allows benign agent git status")
@@ -4175,12 +4326,18 @@ def doctor(root):
             add("FAIL", "hook script", "did not deny a stamp write (bash or Python missing?)")
         else:
             add("FAIL", "hook script", f"fail-closed crash: denied benign agent `git status` ({out_a.strip()[:140]})")
-    elif tier != "gate":
+    if (not is_claude or tier == "core") and tier != "gate":
         am = root / "AGENTS.md"
         # Accept pre-rename "jeserac" marker so repos upgrading from pre-public builds pass doctor until adapter --write runs.
+        h_hint = f" {raw_h}" if not is_claude else ""
         am_ok = am.is_file() and (".factory/leader.md" in read(am) or "mandos" in read(am).lower() or "jeserac" in read(am).lower())
         add("OK" if am_ok else "WARN", "AGENTS.md", "present with mandos factory block" if am_ok
-            else f"missing mandos instructions in AGENTS.md: run `python scripts/factory.py adapter {raw_h} --write`")
+            else f"missing mandos instructions in AGENTS.md: run `python scripts/factory.py adapter{h_hint} --write`")
+    if raw_h in ("agy", "gemini") and tier != "gate":
+        for rdoc in ("AGENTS.md", "GEMINI.md"):
+            rp = root / rdoc
+            if rp.is_file() and rp.stat().st_size > 24576:
+                add("WARN", rdoc, f"{rp.stat().st_size // 1024} KB (>24 KB per-file rule cap in Antigravity): trim or split into .agents/rules/*.md")
     checked_docs, drift_notes = instruction_drift(root)
     if drift_notes:
         add("WARN", "instruction drift", "; ".join(drift_notes[:6]))
@@ -4373,12 +4530,13 @@ def doctor(root):
     tstate, tdetail, _ = trust_status(root)
     add("OK" if tstate == "OK" else "WARN", "trusted instruction files", tdetail
         + ("" if tstate == "OK" else " (until then gate.sh, box.sh, verify and second-opinion refuse to run)"))
-    if is_claude_full:
-        sj = load_json(sp) or {}
-        base_ref = (sj.get("worktree") or {}).get("baseRef") if isinstance(sj.get("worktree"), dict) else None
-        add("OK" if base_ref == "head" else "WARN", "worktree base", "worktree.baseRef=head" if base_ref == "head"
-            else "set \"worktree\": {\"baseRef\": \"head\"} in .claude/settings.json, or parallel builders start from main, not this branch")
-        ext_warns, passive_p, custom_sk = third_party_extensions(root, man, tstate)
+    if is_claude_full or (tier != "gate" and any((root / d).exists() for d in (".agents", ".agent", ".gemini"))):
+        if is_claude_full:
+            sj = load_json(sp) or {}
+            base_ref = (sj.get("worktree") or {}).get("baseRef") if isinstance(sj.get("worktree"), dict) else None
+            add("OK" if base_ref == "head" else "WARN", "worktree base", "worktree.baseRef=head" if base_ref == "head"
+                else "set \"worktree\": {\"baseRef\": \"head\"} in .claude/settings.json, or parallel builders start from main, not this branch")
+        ext_warns, passive_p, custom_sk = third_party_extensions(root, man, tstate, include_claude_global=is_claude_full)
         if ext_warns:
             add("WARN", "extensions", "; ".join(ext_warns[:5]))
         else:
@@ -4663,17 +4821,24 @@ def dirs_argv(root):
 
 
 def dirs_launch(root, rest):
-    """`dirs --launch [<claude args>...]`: start `claude` in this repository with an --add-dir for every mapped folder.
-    The paths go to it as arguments of their own, so the same line works in bash, Git Bash, zsh and PowerShell, with
-    spaces in a path too. Returns claude's exit status."""
+    """`dirs --launch [--agy|--claude] [<args>...]`: start `claude` (or `agy`) in this repository with an --add-dir for
+    every mapped folder. The paths go to it as arguments of their own, so the same line works in bash, Git Bash, zsh and
+    PowerShell, with spaces in a path too. Returns the child's exit status."""
     import shutil
-    exe = shutil.which(os.environ.get("FACTORY_CLAUDE_CMD") or "claude")
+    args = list(rest)
+    use_agy = harness_name(root) == "agy"
+    if args[:1] == ["--agy"]:
+        use_agy, args = True, args[1:]
+    elif args[:1] == ["--claude"]:
+        use_agy, args = False, args[1:]
+    cmd_name = (os.environ.get("FACTORY_AGY_CMD") or "agy") if use_agy else (os.environ.get("FACTORY_CLAUDE_CMD") or "claude")
+    exe = shutil.which(cmd_name)
     if not exe:
-        return "DIRS=ERROR `claude` is not on PATH", 127
+        return f"DIRS=ERROR `{cmd_name}` is not on PATH", 127
     try:
-        return None, subprocess.call([exe, *dirs_argv(root), *rest], cwd=str(root))
+        return None, subprocess.call([exe, *dirs_argv(root), *args], cwd=str(root))
     except OSError as e:
-        return f"DIRS=ERROR could not start claude: {e}", 126
+        return f"DIRS=ERROR could not start {cmd_name}: {e}", 126
 
 
 def dirs_show(root, how):
@@ -4870,8 +5035,11 @@ def upgrade(root, src, apply=False, core_only=False, gate_only=False, tier=None)
     ign = format_ignore_adds(root, target_files, set(new.get("editable") or []))
     for name, miss in ign.items():
         lines.append(f"IGNORE {name}: {'adds' if apply else 'would add'} {', '.join(miss)} (it lists kit files, so they stay as shipped)")
+    sync_portable_skills = (eff_tier == "core" or ((root / ".agents" / "skills").is_dir()
+                            and any((root / ".agents" / "skills").glob("factory-*/SKILL.md")))) and (src / ".claude" / "skills").is_dir()
     # A link on the way to a file would send the write somewhere else, so nothing is written until every path is plain.
     dests = ([p + ".new" if a == "KEEP" else p for a, p in plan if a not in ("SAME", "CUSTOM")] + list(ign) + [MANIFEST]
+             + ([".agents/skills"] if sync_portable_skills else [])
              + [n for n, w in ((".claude/settings.json", settings_will_merge), ("CLAUDE.md", claude_will_merge), ("AGENTS.md", agents_will_merge)) if w])
     linked = [p for p in dests if not _no_symlink_under(root, root / p)]
     if linked:
@@ -4910,6 +5078,16 @@ def upgrade(root, src, apply=False, core_only=False, gate_only=False, tier=None)
             nl = "\r\n" if "\r\n" in raw_am else "\n"
             updated_am = raw_am.replace("\r\n", "\n").replace(old_af, new_af, 1)
             am_path.write_bytes((updated_am.replace("\n", nl) if nl != "\n" else updated_am).encode("utf-8"))
+        if sync_portable_skills:
+            refreshed = 0
+            for sk in sorted((src / ".claude" / "skills").glob("factory-*/SKILL.md")):
+                dst_sk = root / ".agents" / "skills" / sk.parent.name / "SKILL.md"
+                if _no_symlink_under(root, dst_sk):
+                    dst_sk.parent.mkdir(parents=True, exist_ok=True)
+                    write_lf(dst_sk, _render_portable_skill(read(sk), sk.parent.name))
+                    refreshed += 1
+            if refreshed:
+                lines.append(f"SYNC   .agents/skills/  (refreshed {refreshed} portable factory-* skills)")
         (root / ".factory").mkdir(exist_ok=True)
         shutil.copyfile(src / MANIFEST, root / MANIFEST)
     n = {a: sum(1 for x, _ in plan if x == a) for a in ("ADD", "UPDATE", "KEEP", "CUSTOM", "SAME")}
@@ -4918,7 +5096,7 @@ def upgrade(root, src, apply=False, core_only=False, gate_only=False, tier=None)
                  f"update={n['UPDATE']} keep={n['KEEP'] + n['CUSTOM']} same={n['SAME']} gone={len(gone)}"
                  + layer_txt + ("" if apply else "  (dry run: add --apply)"))
     if apply:
-        check_step = "bash scripts/gate.sh --check" if eff_tier == "gate" else "bash scripts/selftest.sh"
+        check_step = "bash scripts/gate.sh --check" if eff_tier in ("gate", "core") else "bash scripts/selftest.sh"
         lines.append("next: merge each <file>.new (for Edit-denied paths like .github/workflows/*, write the merged file under "
                      f".tasks/staged/<path>) and delete .new, run `{check_step}` and `python scripts/factory.py doctor`, "
                      "then `git add -A` and `python scripts/factory.py commit-protected \"chore: mandos <version>\" "
@@ -4987,7 +5165,9 @@ MANIFEST_FILES = re.compile(r"(^|/)(package\.json|requirements[^/]*\.txt|pyproje
                             r"build\.gradle(\.kts)?|pom\.xml|[^/]+\.csproj|Gemfile|composer\.json)$")
 SYM_DEF_RE = re.compile(
     r"(?:^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\s*\*?|class|interface|type|enum)\s+([A-Za-z_]\w{2,})\b"
+    r"|^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_]\w{2,})\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_]\w*)\s*=>"
     r"|^\s*export\s+(?:const|let|var)\s+([A-Za-z_]\w{2,})\b"
+    r"|^\s*(?:(?:public|private|protected|static|readonly|override|virtual|abstract|async)\s+)+([A-Za-z_]\w{2,})\s*[<(]"
     r"|^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:fn|struct|enum|trait|type)\s+([A-Za-z_]\w{2,})\b"
     r"|^\s*(?:async\s+)?def\s+([A-Za-z_]\w{2,})\b"
     r"|^\s*func\s+(?:\([^)]+\)\s*)?([A-Za-z_]\w{2,})\b)"
@@ -4995,6 +5175,7 @@ SYM_DEF_RE = re.compile(
 _NOISE_SYMS = {
     "main", "init", "__init__", "setup", "teardown", "run", "get", "set", "new", "default",
     "render", "App", "Props", "State", "Config", "Error", "Result", "Options", "Context",
+    "if", "for", "while", "switch", "catch", "return", "throw", "typeof", "delete", "await", "yield", "super", "constructor",
 }
 
 
@@ -5035,23 +5216,24 @@ def _untouched_callers(root, patch, changed_paths):
     except Exception:
         return []
     sym_rxs = [(s, re.compile(r"\b" + re.escape(s) + r"\b")) for s in picked]
-    by_sym = {}
-    for gl in out_txt.splitlines()[:600]:
+    prod_by_sym, test_by_sym = {}, {}
+    for gl in out_txt.splitlines()[:800]:
         parts = gl.split(":", 2)
         if len(parts) < 3:
             continue
         gp, glno, gtxt = parts[0], parts[1], parts[2]
-        if gp in changed_paths or gp.startswith((".tasks/", "docs/")) or gp.endswith((".md", ".lock")):
+        if gp in changed_paths or gp.startswith((".tasks/", "docs/")) or gp.endswith((".md", ".lock", ".min.js", ".bundle.js")):
             continue
+        bucket = test_by_sym if TEST_FILE_RE.search(gp) else prod_by_sym
         for s, rx in sym_rxs:
             if rx.search(gtxt):
-                locs = by_sym.setdefault(s, [])
+                locs = bucket.setdefault(s, [])
                 ref = f"`{gp}:{glno}`"
                 if ref not in locs and len(locs) < 5:
                     locs.append(ref)
     lines = []
     for s, src in picked.items():
-        locs = by_sym.get(s)
+        locs = (prod_by_sym.get(s) or []) + [x for x in (test_by_sym.get(s) or []) if x not in (prod_by_sym.get(s) or [])]
         if locs:
             more = " ..." if len(locs) > 4 else ""
             lines.append(f"- `{s}` (changed in `{src}`): {', '.join(locs[:4])}{more}")
@@ -5063,6 +5245,9 @@ def _untouched_callers(root, patch, changed_paths):
 def review_pack(root, name, base=None, force=False):
     if not NAME_OK.match(name or ""):  # the name becomes .tasks/<name>.pack.md
         return "REVIEW=ERROR usage: review-pack <ID|feature> [--base <sha>] [--force] (a name of letters, digits, . _ - only: no path)", 2
+    if base is not None and (not str(base).strip() or str(base).startswith("-")):
+        return "REVIEW=ERROR --base must be a commit or branch ref, not an option", 2
+    _sync_disk_reviews(root, name)
     cap, rounds = cfg_int(root, "max_review_rounds", 2), review_rounds(root, name)
     if cap and rounds >= cap and not force:
         return (f"REVIEW=CAP_REACHED name={name} rounds={rounds} cap={cap}: {rounds} review rounds asked for changes, so no "
@@ -5573,15 +5758,16 @@ def skills(root, accept=False):
 # this user's key and kept beside the key, outside every repository, says who approved it: a lock that arrives with a clone or a
 # pulled branch was approved by somebody else, and counts for nothing here until this user runs `trust --accept`.
 TRUST_LOCK = ".factory/trust.json"
-TRUST_GLOBS = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".cursorrules", ".github/copilot-instructions.md", ".mcp.json", "REVIEW.md",
+TRUST_GLOBS = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md", ".cursorrules", ".github/copilot-instructions.md", ".mcp.json", "REVIEW.md",
                ".factory/leader.md", ".factory/checks.md", ".factory/escape-allow.txt",
                ".claude/settings.json", ".claude/settings.local.json", ".claude/unattended.json", ".vscode/settings.json", ".vscode/tasks.json",
-               ".claude/agents/**/*", ".claude/skills/**/*", ".claude/rules/**/*", ".claude/commands/**/*", ".claude/hooks/**/*", ".agents/skills/**/*",
+               ".claude/agents/**/*", ".claude/skills/**/*", ".claude/rules/**/*", ".claude/commands/**/*", ".claude/hooks/**/*",
+               ".agents/**/*", ".agent/**/*", ".gemini/**/*",
                ".factory.json", "scripts/gate.cmd", "scripts/gate.full.cmd", "scripts/gate.deps.cmd", "scripts/gate.model.cmd",
                "scripts/verify.cmd", "scripts/gate.sh", "scripts/box.sh", "scripts/factory.py", "scripts/hook.sh", "scripts/adb.sh",
                "scripts/device.sh", "scripts/web.sh", "scripts/launch-leader.sh", "scripts/selftest.sh", "scripts/box/**/*",
                ".github/workflows/*.yml", ".github/workflows/*.yaml", ".husky/**/*", ".githooks/**/*"]
-TRUST_ANYWHERE = ("claude.md", "claude.local.md", "agents.md", ".cursorrules")  # the same kind of file in any folder: Claude Code reads those too
+TRUST_ANYWHERE = ("claude.md", "claude.local.md", "agents.md", "gemini.md", ".cursorrules")  # the same kind of file in any folder: Claude Code and Antigravity read those too
 TRUST_SKIP = {"node_modules", ".git", ".tasks", ".worktrees", "vendor", "dist", "build", ".venv", "venv", "__pycache__"}
 
 
@@ -5697,12 +5883,14 @@ def trust_files(root, kit_own=None):
     file list (kit.json) decides which files count as "the kit's own", so it is one of the files the human approves:
     a list changed in the repo shows up as CHANGED, and so does every file it tried to cover. `kit_own`: a list that
     receives the kit's own unchanged files that are here (an approval records them, so one that goes missing shows)."""
-    kit = (load_json(root / MANIFEST) or {}).get("files") or {}
+    man = load_json(root / MANIFEST) or {}
+    kit = man.get("files") or {}
+    ps_map = _portable_skill_map(root, man)
     out = {MANIFEST: file_hash(root / MANIFEST)} if (root / MANIFEST).is_file() else {}
     found = []
     for g in TRUST_GLOBS:
         found += [f for f in sorted(root.glob(g)) if not TRUST_SKIP & set(f.relative_to(root).parts[:-1])]
-    # CLAUDE.md, AGENTS.md... in any folder: one walk that never enters the skipped folders (node_modules can hold
+    # CLAUDE.md, AGENTS.md, GEMINI.md... in any folder: one walk that never enters the skipped folders (node_modules can hold
     # a hundred thousand files) nor a worktree of this same repository (a checkout of its own, judged from its own root)
     common = git_common_dir(root)
 
@@ -5723,7 +5911,7 @@ def trust_files(root, kit_own=None):
         if rel in out or rel == TRUST_LOCK or rel.endswith(".new") or not f.is_file():
             continue
         h = settings_local_trust_hash(f) if rel == LOCAL_SETTINGS else file_hash(f)
-        if kit.get(rel) == h:
+        if kit.get(rel) == h or ps_map.get(rel) == h:
             if kit_own is not None and rel not in kit_own:
                 kit_own.append(rel)
             continue
@@ -6119,7 +6307,8 @@ MODEL_ROLES = [  # role, what it does, agent type the leader spawns
     ("web", "rendered localhost web checks (screenshots, console, overflow)", "web-tester"),
 ]
 DEPRECATED_MODEL_ROLES = {"verifier"}  # accepted silently in .factory.json "models" so upgraded repos stay warning-free
-HARNESSES = ("claude", "codex", "gemini", "cursor", "generic")
+HARNESSES = ("claude", "agy", "codex", "gemini", "cursor", "generic")
+HARNESS_ALIASES = {"antigravity": "agy"}
 ROLE_TIERS = {
     "balanced": {"leader": "strong", "builder": "fast", "builder_risky": "strong", "reviewer": "strong", "recheck": "strong",
                  "security": "strong", "device": "fast", "advisor": "strong", "researcher": "strong", "challenger": "strong", "ui_reviewer": "strong", "web": "fast"},
@@ -6130,6 +6319,7 @@ ROLE_TIERS = {
 }
 HARNESS_MODELS = {
     "claude": {"frontier": "fable", "strong": "opus", "fast": "sonnet"},
+    "agy": {"frontier": "neon", "strong": "carbon", "fast": "hydrogen"},
     "codex": {"frontier": "frontier", "strong": "strong", "fast": "fast"},
     "gemini": {"frontier": "frontier", "strong": "strong", "fast": "fast"},
     "cursor": {"frontier": "frontier", "strong": "strong", "fast": "fast"},
@@ -6142,7 +6332,7 @@ TIER_NAMES = ("frontier", "strong", "fast")
 
 def harness_name(root, override=None):
     h = str(override or (factory_cfg(root).get("harness") if root else "") or "claude").strip().lower()
-    return h
+    return HARNESS_ALIASES.get(h, h)
 
 
 def model_plan(root, harness_override=None):
@@ -6219,16 +6409,43 @@ ADAPTER_END = "<!-- mandos:end -->"
 LEGACY_ADAPTER_START = "<!-- jeserac:start -->"
 LEGACY_ADAPTER_END = "<!-- jeserac:end -->"
 HARNESS_NOTES = {
-    "claude": "Claude Code reads `CLAUDE.md` (add `@AGENTS.md` if you use both) and loads `.factory/leader.md` on `SessionStart`.",
+    "claude": "Claude Code reads `CLAUDE.md` (add `@AGENTS.md` if you keep custom rules in `AGENTS.md`) and loads `.factory/leader.md` on `SessionStart`. Portable `.agents/skills/factory-*/SKILL.md` skills let `agy`, Codex, Gemini CLI, and Cursor work side-by-side in the same repo.",
+    "agy": "Google Antigravity (`agy` CLI / IDE / App) reads `AGENTS.md` and `GEMINI.md` (keep <=24 KB each) plus `.agents/skills/factory-*/SKILL.md` (`/factory-*`), and optional `.agents/hooks.json` (`adapter agy --write --hooks`). Core enforcement runs in `gate.sh`, `.githooks/`, `box.sh`, and CI.",
     "codex": "Codex reads `AGENTS.md` and `.agents/skills/factory-*/SKILL.md` (`/factory-*`) natively. Core enforcement runs in `gate.sh`, `.githooks/`, `box.sh`, and CI.",
-    "gemini": "Gemini CLI / Antigravity reads `AGENTS.md` (or `@AGENTS.md` in `GEMINI.md`) and `.agents/skills/factory-*/SKILL.md` (`/factory-*`). Core enforcement runs in `gate.sh`, `.githooks/`, `box.sh`, and CI.",
+    "gemini": "Gemini CLI reads `AGENTS.md` (or `@AGENTS.md` in `GEMINI.md`) and `.agents/skills/factory-*/SKILL.md` (`/factory-*`). Core enforcement runs in `gate.sh`, `.githooks/`, `box.sh`, and CI.",
     "cursor": "Cursor reads `AGENTS.md` and `.agents/skills/factory-*/SKILL.md` (`/factory-*`). Core enforcement runs in `gate.sh`, `.githooks/`, `box.sh`, and CI.",
     "generic": "Any agent harness that reads `AGENTS.md` and `.agents/skills/`. Core enforcement runs in `gate.sh`, `.githooks/`, `box.sh`, and CI.",
 }
 
 
-def adapter_cmd(root, harness_arg=None, write=False):
-    """Render (or `--write` into `AGENTS.md`) the harness-neutral adapter block for `claude|codex|gemini|cursor|generic`."""
+def _text_outside_adapter(text):
+    s = (text or "").replace("\r\n", "\n")
+    for st_m, en_m in ((ADAPTER_START, ADAPTER_END), (LEGACY_ADAPTER_START, LEGACY_ADAPTER_END)):
+        if st_m in s and en_m in s:
+            a, b = s.index(st_m), s.index(en_m) + len(en_m)
+            s = s[:a] + s[b:]
+    return s.strip()
+
+
+def _agy_hooks_spec():
+    cmd_ss = ("python -I ../scripts/factory.py hook session_state "
+              "|| python3 -I ../scripts/factory.py hook session_state "
+              "|| py -3 -I ../scripts/factory.py hook session_state")
+    cmd_gd = ("python -I ../scripts/factory.py hook guard "
+              "|| python3 -I ../scripts/factory.py hook guard "
+              "|| py -3 -I ../scripts/factory.py hook guard")
+    return {
+        "SessionStart": [{"type": "command", "command": cmd_ss, "timeout": 20}],
+        "PreToolUse": [{
+            "matcher": "run_command|write_file|write_to_file|create_file|edit_file|replace_file_content|multi_replace_file_content",
+            "hooks": [{"type": "command", "command": cmd_gd, "timeout": 30}],
+        }],
+    }
+
+
+def adapter_cmd(root, harness_arg=None, write=False, hooks=False):
+    """Render (or `--write` into `AGENTS.md` + portable `.agents/skills/`, plus optional `--hooks` `.agents/hooks.json`)
+    the harness-neutral adapter block for `claude|agy|codex|gemini|cursor|generic`."""
     h = harness_name(root, harness_arg)
     if h not in HARNESSES:
         return f"ADAPTER=ERROR unknown harness '{h}' (choose {', '.join(HARNESSES)})", 2
@@ -6246,7 +6463,7 @@ def adapter_cmd(root, harness_arg=None, write=False):
     if not write:
         return block + f"\n\nADAPTER=PREVIEW harness={h} preset={preset} target=AGENTS.md", 0
     dest = root / "AGENTS.md"
-    if dest.is_symlink():
+    if dest.is_symlink() or not _no_symlink_under(root, dest):
         return "ADAPTER=ERROR AGENTS.md is a symlink: refusing", 3
     if dest.is_file():
         cur = read(dest)
@@ -6266,18 +6483,30 @@ def adapter_cmd(root, harness_arg=None, write=False):
         write_lf(dest, block + "\n")
         action = "WRITTEN"
     synced_skills = 0
-    if h != "claude":
-        for src_root in (root / ".claude" / "skills", Path(__file__).resolve().parent.parent / ".claude" / "skills"):
-            if src_root.is_dir():
-                for sk in sorted(src_root.glob("factory-*/SKILL.md")):
-                    dst_sk = root / ".agents" / "skills" / sk.parent.name / "SKILL.md"
-                    if _no_symlink_under(root, dst_sk):
-                        dst_sk.parent.mkdir(parents=True, exist_ok=True)
-                        write_lf(dst_sk, read(sk))
-                        synced_skills += 1
-                break
+    for src_root in (root / ".claude" / "skills", Path(__file__).resolve().parent.parent / ".claude" / "skills"):
+        if src_root.is_dir():
+            for sk in sorted(src_root.glob("factory-*/SKILL.md")):
+                dst_sk = root / ".agents" / "skills" / sk.parent.name / "SKILL.md"
+                if _no_symlink_under(root, dst_sk):
+                    dst_sk.parent.mkdir(parents=True, exist_ok=True)
+                    write_lf(dst_sk, _render_portable_skill(read(sk), sk.parent.name))
+                    synced_skills += 1
+            break
+    if not synced_skills and (root / ".agents" / "skills").is_dir():
+        synced_skills = sum(1 for _ in (root / ".agents" / "skills").glob("factory-*/SKILL.md"))
+    hooks_note = ""
+    if hooks:
+        hdest = root / ".agents" / "hooks.json"
+        if not _no_symlink_under(root, hdest):
+            return "ADAPTER=ERROR .agents/hooks.json traverses a symlink: refusing", 3
+        cur_h = load_json(hdest) if hdest.is_file() else {}
+        if cur_h is None:
+            return "ADAPTER=ERROR .agents/hooks.json exists and is not valid JSON", 2
+        cur_h["mandos-factory"] = _agy_hooks_spec()
+        write_lf(hdest, json.dumps(cur_h, indent=2) + "\n")
+        hooks_note = " hooks=.agents/hooks.json"
     sk_note = f" skills={synced_skills}(.agents/skills)" if synced_skills else ""
-    return f"ADAPTER={action} harness={h} preset={preset} file=AGENTS.md{sk_note} (review and approve via `python scripts/factory.py trust`)", 0
+    return f"ADAPTER={action} harness={h} preset={preset} file=AGENTS.md{sk_note}{hooks_note} (review and approve via `python scripts/factory.py trust`)", 0
 
 
 # ------------------------------------------------------------------ review quality: verifier noise, reviewer evals, cost trend
@@ -6448,15 +6677,16 @@ def cost_trend(root):
 
 # ------------------------------------------------------------------ export (the client's copy, without the kit)
 
-EXPORT_ALWAYS = [".factory", ".claude", ".agents/skills", ".impeccable", ".tasks", ".githooks", "docs/specs", "docs/feature-map.md", "docs/guardrails.md", "docs/review-evals.md", "docs/invariants.md", "docs/kit-notes.md", "CLAUDE.md",
-                 "CLAUDE.local.md", "AGENTS.md", "REVIEW.md", ".worktreeinclude", ".mcp.json", ".factory.json"]
-LEAK_RULES = [("AI attribution", r"(?i)\bclaude\b|anthropic|co-authored-by|generated with"),
-              ("kit path", r"\.tasks/|docs/specs/|\.factory/|\.claude/"),
+EXPORT_ALWAYS = [".factory", ".claude", ".agents", ".agent", ".gemini", ".impeccable", ".tasks", ".githooks", "docs/specs", "docs/feature-map.md", "docs/guardrails.md", "docs/review-evals.md", "docs/invariants.md", "docs/kit-notes.md", "CLAUDE.md",
+                 "CLAUDE.local.md", "AGENTS.md", "GEMINI.md", ".cursorrules", "REVIEW.md", ".worktreeinclude", ".mcp.json", ".factory.json"]
+LEAK_RULES = [("AI attribution", r"(?i)\bclaude\b|\bantigravity\b|anthropic|co-authored-by|generated with"),
+              ("kit path", r"\.tasks/|docs/specs/|\.factory/|\.claude/|\.agents/|\.agent/|\.gemini/"),
               ("kit result line", r"\b(?:GATE|VERDICT|DEVICE|WEB|ADVICE)=[A-Z]"),
               ("kit script", r"\bscripts/(?:gate|factory|hook|adb|device|web|launch-leader|selftest|box)\b|\bfactory\.py\b|\bgate\.(?:sh|cmd)\b|\bbox\.sh\b|\bdevice\.sh\b|\bweb\.sh\b")]
-ID_IN_COMMENT = ("task ID in a comment", r"(?:#|//|/\*|<!--|\*)[^\n]*\bT\d{2,}\b")
-ID_IN_MESSAGE = ("task ID in a commit message", r"\bT\d{2,}\b")
-MSG_ID_STRIP = r"regex:^(\w+(?:\([^)]*\))?!?:\s+)(?:T\d{2,}|[A-Za-z][A-Za-z0-9]*-\d+)\s+==>\1"  # "feat(x): T03 y" -> "feat(x): y"
+ID_IN_COMMENT = ("task ID in a comment", r"(?:#|//|/\*|<!--|\*)[^\n]*\b(?:T\d{2,}|FIX-\d+)\b")
+ID_IN_MESSAGE = ("task ID in a commit message", r"\b(?:T\d{2,}|FIX-\d+)\b")
+MSG_ID_STRIP = (r"regex:^(\w+(?:\([^)]*\))?!?:\s+)(?:T\d{2,}|[A-Z][A-Z0-9]*-\d+):?\s+==>\1"
+                + "\n" + r"regex:^(?:T\d{2,}|[A-Z][A-Z0-9]*-\d+):?\s+==>")  # "feat(x): T03 y" -> "feat(x): y" (never strips lowercase "utf-8")
 
 
 def export_paths(root):
@@ -6599,7 +6829,8 @@ def export(root, out, mode="history", branch=None, test_cmd=None, message="Initi
 # ------------------------------------------------------------------ report (cost per role and task)
 
 ROLE = {"implementer": "builder", "fork": "builder", "reviewer": "reviewer", "security-reviewer": "security reviewer",
-        "device-tester": "device tester", "web-tester": "web tester", "advisor": "advisor"}
+        "ui-reviewer": "ui reviewer", "device-tester": "device tester", "web-tester": "web tester",
+        "advisor": "advisor", "researcher": "researcher", "challenger": "challenger"}
 TASKFILE_RE = re.compile(r"\.tasks/((?:T\d{2,}|[A-Za-z][A-Za-z0-9]*-\d+))\.md")
 
 
@@ -6681,7 +6912,8 @@ SESSIONS_LOG = ".tasks/sessions.jsonl"
 def log_session_cmd(root, argv):
     """Append one harness-neutral session record to `.tasks/sessions.jsonl` so `report` and `cost-trend` work outside Claude Code."""
     role = (opt(argv, "--role") or "").strip().lower()
-    valid_roles = {"leader", "builder", "reviewer", "security reviewer", "device tester", "web tester", "advisor", "other"}
+    valid_roles = {"leader", "builder", "reviewer", "security reviewer", "ui reviewer", "device tester", "web tester",
+                   "advisor", "researcher", "challenger", "other"}
     role = ROLE.get(role, role)
     if role not in valid_roles:
         return f"SESSION=ERROR usage: log-session --role <{'|'.join(sorted(valid_roles))}> --in <n> --out <n> [--task <ID>] [--model <m>] [--wall <sec>] [--requests <n>] [--fix]", 2
@@ -6781,7 +7013,8 @@ def report(root, dirs=None, since=None, until=None):
     agents += gagents
     if not agents:
         return f"REPORT=EMPTY no transcripts in {', '.join(norm(d) for d in dirs) or norm(claude_home() / 'projects')} (or {SESSIONS_LOG}) for this window", 0
-    order = ["leader", "builder", "reviewer", "security reviewer", "device tester", "web tester", "advisor", "other"]
+    order = ["leader", "builder", "reviewer", "security reviewer", "ui reviewer", "device tester", "web tester",
+             "advisor", "researcher", "challenger", "other"]
     roles = {}
     for role, _, _, t in agents:
         r = roles.setdefault(role, {"n": 0, "requests": 0, "in": 0, "cache_read": 0, "cache_write": 0, "out": 0, "wall": 0.0, "active": 0.0, "ctx_max": 0, "models": {}})
@@ -6814,7 +7047,7 @@ def report(root, dirs=None, since=None, until=None):
         k = tasks.setdefault(task, {"builders": 0, "fix": 0, "reviews": 0, "device": 0, "wall": 0.0, "out": 0})
         k["builders"] += role == "builder"
         k["fix"] += role == "builder" and fix
-        k["reviews"] += role in ("reviewer", "security reviewer")
+        k["reviews"] += role in ("reviewer", "security reviewer", "ui reviewer")
         k["device"] += role in ("device tester", "web tester")
         k["wall"] += t["wall"]
         k["out"] += t["out"]
@@ -7616,11 +7849,14 @@ def _review_rows(root, name=None):
     return out
 
 
-def review_rounds(root, name):
+def review_rounds(root, name, kind=None):
     """How many unwaived review rounds of a task or feature asked for changes: CHANGES verdicts on record (minus any
-    leader `review-waive` of a false-alarm round), the most of its review, security review, and UI review."""
+    leader `review-waive` of a false-alarm round), either for `kind` ('review'|'sec'|'ui') or the max across kinds."""
     n = {}
+    want = f".tasks/{name}.{kind}.md" if kind else None
     for _, path, verdict, _, _ in _review_rows(root, name):
+        if want and path != want:
+            continue
         if verdict == "CHANGES":
             n[path] = n.get(path, 0) + 1
         elif verdict == "WAIVED" and n.get(path, 0) > 0:
@@ -7638,7 +7874,8 @@ def review_forced_round(root, name):
 def review_cap_block(root, ti):
     """Block spawning a reviewer/security-reviewer/ui-reviewer for another review or re-check once max_review_rounds is reached."""
     sub = str(ti.get("subagent_type") or "").split(":")[-1]
-    if sub not in ("reviewer", "security-reviewer", "ui-reviewer"):
+    kind_map = {"reviewer": "review", "security-reviewer": "sec", "ui-reviewer": "ui"}
+    if sub not in kind_map:
         return None
     prompt = str(ti.get("prompt") or "")
     m = (re.search(r"\bre-check\s+([A-Za-z0-9][A-Za-z0-9._-]*)\b", prompt, re.I)
@@ -7647,10 +7884,12 @@ def review_cap_block(root, ti):
     if not m:
         return None
     name = m.group(1)
-    cap, rounds = cfg_int(root, "max_review_rounds", 2), review_rounds(root, name)
+    rkind = kind_map[sub]
+    _sync_disk_reviews(root, name)
+    cap, rounds = cfg_int(root, "max_review_rounds", 2), review_rounds(root, name, kind=rkind)
     if cap and rounds >= cap and review_forced_round(root, name) < rounds:
-        return (f"REVIEW=CAP_REACHED name={name} rounds={rounds} cap={cap}: {rounds} review rounds already asked for changes, "
-                f"so no further review or re-check may start. Escalate to the human (`decisions add` or `findings add`), "
+        return (f"REVIEW=CAP_REACHED name={name} kind={rkind} rounds={rounds} cap={cap}: {rounds} {sub} rounds already asked for changes, "
+                f"so no further {sub} review or re-check may start. Escalate to the human (`decisions add` or `findings add`), "
                 f"or run `python scripts/factory.py review-pack {name} --force` only on their word.")
     return None
 
@@ -7679,6 +7918,57 @@ def review_note(root, path, verdict):
         log_telemetry(root, "review", path=path, verdict=verdict, round=len(scope) + 1)
 
 
+def _sync_disk_reviews(root, name):
+    """In non-Claude harnesses (no SubagentHandback hook), auto-record `.tasks/<name>.{review,sec,ui}.md` files that sit
+    on disk with a valid `VERDICT:` line so `review-status`, `check-commit`, and `review-waive` enforce them everywhere."""
+    if not NAME_OK.match(name or ""):
+        return
+    existing = {}
+    for row in _review_rows(root, name):
+        existing[row[1]] = row
+    for kind in ("review", "sec", "ui"):
+        rel = f".tasks/{name}.{kind}.md"
+        fp = root / rel
+        if not fp.is_file() or not _no_symlink_under(root, fp):
+            continue
+        fm = last_file_verdict(read(fp))
+        verdict = MAPPED.get(fm.group(1)) if fm else None
+        if not verdict:
+            continue
+        prev = existing.get(rel)
+        if prev is None or (prev[2] == "CHANGES" and verdict == "APPROVE"):
+            try:
+                review_note(root, rel, verdict)
+            except OSError:
+                pass
+
+
+def review_record_cmd(root, raw_path):
+    """Record a `.tasks/<name>.{review,sec,ui}.md` verdict into `.tasks/reviews.log` (for harnesses without SubagentHandback)."""
+    rel = re.sub(r"^(?:\./)+", "", norm(raw_path or "").strip())
+    m = re.match(r"^\.tasks/([A-Za-z0-9][A-Za-z0-9._\-]*)\.(review|sec|ui)\.md$", rel)
+    if not m or not NAME_OK.match(m.group(1)):
+        return "REVIEW=ERROR usage: review-record .tasks/<ID|feature>.<review|sec|ui>.md", 2
+    fp = root / rel
+    if not fp.is_file() or not _no_symlink_under(root, fp) or not _no_symlink_under(root, root / REVIEW_LOG):
+        return f"REVIEW=ERROR {rel} does not exist or traverses a symlink", 2
+    body = read(fp)
+    fm = last_file_verdict(body)
+    verdict = MAPPED.get(fm.group(1)) if fm else None
+    if not verdict:
+        return f"REVIEW=ERROR {rel} has no `VERDICT: APPROVE|CHANGES` line", 1
+    pack = root / f".tasks/{m.group(1)}.pack.md"
+    if m.group(2) in ("review", "sec") and pack.is_file():
+        lack = [c for c in re.findall(r"^- (C\d+) (?!\[observe\])", section(read(pack), "Checklist") or "", re.M)
+                if not re.search(r"\b" + c + r"\b", body)]
+        if lack:
+            return f"REVIEW=ERROR {rel} is missing pack checklist answer(s): {', '.join(lack)}", 1
+    review_note(root, rel, verdict)
+    rows = [r for r in _review_rows(root, m.group(1)) if r[1] == rel]
+    tree = rows[-1][3][:12] if rows else "?"
+    return f"REVIEW=RECORDED file={rel} verdict={verdict} tree={tree}", 0
+
+
 def review_status(root, name):
     """Does an approved review of a task or feature cover the current code?
     Returns `REVIEW=VALID` (rc=0) only when every recorded review is `APPROVE` (or `WAIVED`) on the current non-doc tree
@@ -7686,6 +7976,7 @@ def review_status(root, name):
     code edits after a review return `REVIEW=VOID` (rc=1)."""
     if not NAME_OK.match(name or ""):
         return "REVIEW=ERROR usage: review-status <ID|feature>", 2
+    _sync_disk_reviews(root, name)
     all_rows = {}
     for row in _review_rows(root):
         all_rows[row[1]] = row
@@ -7764,6 +8055,7 @@ def review_waive(root, args):
     now = current_tree(root)
     if not now:
         return "REVIEW=ERROR git tree cannot be read right now", 1
+    _sync_disk_reviews(root, name)
     rows = {}
     for row in _review_rows(root, name):
         rows[row[1]] = row
@@ -8006,9 +8298,11 @@ def review_block(root, cmd):
 
 
 def second_opinion(root, name, base=None):
-    """Run optional `.factory.json` `second_opinion_cmd` (e.g. Codex or Gemini CLI) on `.tasks/<name>.pack.md`."""
+    """Run optional `.factory.json` `second_opinion_cmd` (e.g. Codex, Antigravity `agy`, or Gemini CLI) on `.tasks/<name>.pack.md`."""
     if not NAME_OK.match(name or ""):  # the name becomes .tasks/<name>.second-opinion.md: never `.`, `..` or a path
         return "SECOND_OPINION=ERROR usage: second-opinion <ID|feature> [--base <sha>]", 2
+    if base is not None and (not str(base).strip() or str(base).startswith("-")):
+        return "SECOND_OPINION=ERROR --base must be a commit or branch ref, not an option", 2
     cfg = factory_cfg(root)
     cmd = str(cfg.get("second_opinion_cmd") or "").strip()
     if not cmd:
@@ -8645,7 +8939,7 @@ TELEMETRY_LOG = ".tasks/telemetry.jsonl"
 
 def log_telemetry(root, ev, **fields):
     """Append one metadata-only JSONL telemetry record to `.tasks/telemetry.jsonl` (<1ms, never fails a hook, never logs secrets)."""
-    if not root:
+    if not root or os.environ.get("FACTORY_DOCTOR_PROBE") == "1":
         return
     try:
         rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "ev": str(ev)}
@@ -8778,7 +9072,9 @@ def telemetry_summary(root, since=None, until=None):
         lines.append(f"- **Reviews & merges:** reviews={len(revs)} (APPROVE={r_app}, CHANGES={r_chg}{wtxt}) · worktree takes={len(takes)} (conflicts={conflicts}) · commit-protected={len(cprots)} (fail={cp_fail})")
     t_secs = sorted(int(e.get("secs") or 0) for e in g_task)
     med_g = f"{t_secs[len(t_secs) // 2]}s" if t_secs else "-"
-    git_args = ["log", "-n", "120", "--format=%ct%x09%s"] + ([f"--since={since_b}"] if since_b else [])
+    git_args = (["log", "-n", "120", "--format=%ct%x09%s"]
+                + ([f"--since={since_b}"] if since_b else [])
+                + ([f"--until={until_b}"] if until_b else []))
     log_rows = git(root, *git_args)[1].splitlines()
     task_ts, reverts = [], 0
     for lr in log_rows:
@@ -9165,7 +9461,7 @@ def main(argv):
     root = find_root(os.environ.get("FACTORY_ROOT") or os.getcwd())
     if cmd in ("doctor", "upgrade", "export", "report", "take", "review-pack", "findings", "skills", "trust", "backlog", "map",
                "evidence", "commit-protected", "review-stats", "review-eval", "cost-trend", "probe-approve", "invariants",
-               "review-status", "review-waive", "carry", "second-opinion", "verify", "checks", "dirs", "baseline", "branch",
+               "review-status", "review-waive", "review-record", "carry", "second-opinion", "verify", "checks", "dirs", "baseline", "branch",
                "denials", "telemetry", "check-owns", "check-commit", "adapter", "log-session", "merge-full-cmd", "decisions",
                "kit-notes", "tidy", "challenge-eval", "architecture", "versions", "memory") and not root:
         print(f"{cmd.upper()}=ERROR not in a factory repo (no .factory.json here or above)")
@@ -9185,7 +9481,7 @@ def main(argv):
         msg, rc = models(root, opt(argv, "--preset"), opt(argv, "--harness"))
     elif cmd == "adapter":
         harg = argv[1] if len(argv) > 1 and not argv[1].startswith("--") else opt(argv, "--harness")
-        msg, rc = adapter_cmd(root, harg, "--write" in argv)
+        msg, rc = adapter_cmd(root, harg, "--write" in argv, hooks="--hooks" in argv)
     elif cmd == "check-owns":
         msg, rc = check_owns_cmd(root, argv[1] if len(argv) > 1 else "")
     elif cmd == "check-commit":
@@ -9204,6 +9500,8 @@ def main(argv):
         msg, rc = review_status(root, argv[1] if len(argv) > 1 else "")
     elif cmd == "review-waive":
         msg, rc = review_waive(root, argv[1:])
+    elif cmd == "review-record":
+        msg, rc = review_record_cmd(root, argv[1] if len(argv) > 1 else "")
     elif cmd == "carry":
         msg, rc = carry_cmd(root, argv[1:])
     elif cmd == "second-opinion" and len(argv) > 1:
@@ -9288,7 +9586,7 @@ def main(argv):
         elif sub in ("", "--env", "--args"):
             msg, rc = dirs_show(root, sub)
         else:
-            msg, rc = ("DIRS=ERROR usage: python scripts/factory.py dirs [--env | --args | --args0 | --launch [<claude args>...] | "
+            msg, rc = ("DIRS=ERROR usage: python scripts/factory.py dirs [--env | --args | --args0 | --launch [--agy] [<args>...] | "
                        "set <name> \"<path>\" | unset <name> | sync | copy-in <name> <src> [<dest-rel>] [--overwrite]]"), 2
     elif cmd == "probe-approve":
         msg, rc = probe_approve(root, argv[1] if len(argv) == 2 else "")
@@ -9311,9 +9609,11 @@ def main(argv):
             msg, rc = trust(root, "--accept" in argv)
     elif cmd == "upgrade" and len(argv) > 1:
         uh = opt(argv, "--harness")
+        if uh:
+            uh = HARNESS_ALIASES.get(uh.strip().lower(), uh.strip().lower())
         tier_opt = opt(argv, "--tier")
         gate_only = "--gate-only" in argv
-        core_only = "--core-only" in argv or (bool(uh) and uh.lower() != "claude" and not gate_only and not tier_opt)
+        core_only = "--core-only" in argv or (bool(uh) and uh != "claude" and not gate_only and not tier_opt)
         msg, rc = upgrade(root, argv[1], "--apply" in argv, core_only=core_only, gate_only=gate_only, tier=tier_opt)
     elif cmd == "export" and len(argv) > 1:
         msg, rc = export(root, argv[1], opt(argv, "--mode", "history"), opt(argv, "--branch"), opt(argv, "--test"),

@@ -1,6 +1,6 @@
 ---
 name: factory-build
-description: The factory's build loop for an approved spec - per task (ready set, task file, fresh builder, gate, T2 review, commit; two independent tasks at once in worktrees), on-device checks by the device-tester, and with `ship` the feature end (full gate, triage, one feature review, device test, PR). Use to start or continue a feature after intake said BUILD, after a /clear, or to finish/ship a feature.
+description: "The factory's build loop for an approved spec - per task (ready set, task file, fresh builder, gate, T2 review, commit; two independent tasks at once in worktrees), on-device checks by the device-tester, and with `ship` the feature end (full gate, triage, one feature review, device test, PR). Use to start or continue a feature after intake said BUILD, after a /clear, or to finish/ship a feature."
 argument-hint: "[next | all | <ID> | ship <feature> [--base <branch>] [--milestone]]"
 ---
 
@@ -90,7 +90,7 @@ State: `python scripts/factory.py status`. Argument: `$ARGUMENTS`. If the target
    When a task review applies: `python scripts/factory.py review-pack <ID>` (after "max_review_rounds" CHANGES rounds,
    default 2, both `review-pack` and the guard on reviewer spawns answer REVIEW=CAP_REACHED: stop and escalate as `.factory/leader.md` "Budgets" says), then one fresh reviewer: S2 tasks get the
    `security-reviewer` ("security review task <ID>, pack .tasks/<ID>.pack.md"); foundational T2 tasks the `reviewer`
-   ("review task <ID>, pack .tasks/<ID>.pack.md").
+   ("review task <ID>, pack .tasks/<ID>.pack.md"). (Outside Claude Code's `SubagentHandback` hook — e.g. in `agy`, Codex, Gemini CLI, or Cursor — run `python scripts/factory.py review-record .tasks/<ID>.<review|sec>.md` after each review round.)
    - On `APPROVE`: queue any items under `## Carry-forward` with `python scripts/factory.py carry add "<file:line - fix>" --from <ID>`
      so this task commits cleanly now and the next task folds them in.
    - On `CHANGES`: read the cited `file:line` directly yourself (no separate `verifier` subagent). If **every** Important
@@ -209,8 +209,9 @@ and add it to the end-of-run question batch. Never re-spawn with the same prompt
      `docs/architecture.md` and mark fixed problems `-> fixed <sha>` (`factory.py architecture` STALE goes under "Waiting for you").
    - Name `"read_sample"` files (.factory.json, default 3; 0 = none) from the top of the review pack's risk ranking,
      each with `path:lines` and **one concrete failure mode or invariant to verify when reading it** (not a generic summary).
+   - Write the feature cost report so `cost-trend` tracks progress over time: `python scripts/factory.py report --since base --out .tasks/<feature>.cost.md`.
    - Optional (only if requested or on `--milestone`): `.tasks/<feature>.states.mmd` + `factory.py evidence <feature>`,
-     `factory.py report --since base`, `telemetry --since base`, `cost-trend`, `review-stats`, `tidy --apply`.
+     `telemetry --since base`, `cost-trend`, `review-stats`, `tidy --apply`.
    - Set STATE.md -> `Phase: done` and spec header -> `Status: done, shipped <date>`; push and open the PR. Its base is the
      branch given with `--base <branch>` on `ship` (autopilot's stacked features pass the previous feature's branch),
      else the main line; ship is the one owner of the push, `gh pr create` and the CI watch. The PR body has:
