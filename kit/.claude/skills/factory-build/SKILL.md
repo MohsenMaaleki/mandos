@@ -53,7 +53,7 @@ State: `python scripts/factory.py status`. Argument: `$ARGUMENTS`. If the target
 ## Per task (`next` = one, `all` = until nothing is ready, `<ID>` = that task)
 1. **Pick** the first ready task (`python scripts/factory.py next`). Rewrite `.tasks/STATE.md`. On the main line
    (`git branch --show-current` is main or master): `python scripts/factory.py branch <feature>` first.
-2. **Task file** `.tasks/<ID>.md` (~15 lines: `# <ID> - <title>  tier: T1  sec: S0  deps: -`, `Goal:`, `Spec:`, `Read first:`, `Design:`, `Owns:`, `Build:`, `Acceptance:`); `Spec:` = this feature's spec (the gate
+2. **Task file** `.tasks/<ID>.md` (~15 lines: `# <ID> - <title>  tier: T1  sec: S0  deps: -`, `Goal:`, `Spec:`, `Read first:`, `Design:`, `Owns:`, `Build:`, `Acceptance:`); first check `python scripts/factory.py carry` and fold any open `.tasks/CARRY.md` items touching `<ID>`'s module/files into `Build:` (widening `Owns:` slightly if needed, then marking `python scripts/factory.py carry done C<n> --in <ID>` after commit); `Spec:` = this feature's spec (the gate
    finds the invariants through it, also in a worktree); Read first = spec section + the `owns` of its deps; `Design:` = the decision records and design findings of the spec's `## Design notes` this task must follow (`DR7; DF1: integer cents`), so the builder reads those and nothing else of it. UI elements a device check must find get a `testID` (say so in Build).
    A task that adds or changes a screen: add `DESIGN.md` (if present) + `## UI / UX` to `Read first:`, and put
    "update its entry in docs/feature-map.md" in Build (the map is exempt from `Owns`). An invariant of the spec this task implements: its test is an `Acceptance -> check`
@@ -91,26 +91,30 @@ State: `python scripts/factory.py status`. Argument: `$ARGUMENTS`. If the target
    default 2, both `review-pack` and the guard on reviewer spawns answer REVIEW=CAP_REACHED: stop and escalate as `.factory/leader.md` "Budgets" says), then one fresh reviewer: S2 tasks get the
    `security-reviewer` ("security review task <ID>, pack .tasks/<ID>.pack.md"); foundational T2 tasks the `reviewer`
    ("review task <ID>, pack .tasks/<ID>.pack.md").
-   CHANGES -> when findings are `>=3`, ambiguous, or marked `CONTEST:` by the builder, verify first with a
-   second fresh agent of the same type (*"verify .tasks/<ID>.review.md"* or `.sec.md`, `verifier` model; only CONFIRMED
-   findings count; nothing confirmed -> treat as APPROVE); for 1-2 clear `file:line` bugs, read the cited lines
-   yourself (drop if clearly wrong). (A device FAIL needs no verify: the device is the evidence.)
-   Confirmed findings or DEVICE=FAIL -> note `R1=$(awk '{print $1}' .tasks/.gate-pass)` (the tree hash only; the
-   stamp's signature is never passed on) -> **guardrail first**: for each
-   finding ask what check would have caught its whole class, and add a `Guardrail:` line per finding to the task
-   file (`lint rule <what it bans, and the fix its message names>` | `type <...>` | `test <name>` | `property test
-   <name>` | `none: <why no check can>`; the lint config goes into `Owns`) -> **resume this task's builder** (`SendMessage`,
-   or spawn fresh only if context is exhausted) *"Fix round: read `.tasks/<ID>.review.md` / `.sec.md` / `.device.md` and
-   the Guardrail lines"* -> gate -> one line per guardrail
-   in docs/guardrails.md (`- <date> <bug class> -> <check> (<ID>)`) -> one re-check, diff-only, with the `recheck` model on
-   the same reviewer type: "re-check <ID> since=<R1>". Still failing -> escalate to the human (`decisions add` / `findings add`);
+   - On `APPROVE`: queue any items under `## Carry-forward` with `python scripts/factory.py carry add "<file:line - fix>" --from <ID>`
+     so this task commits cleanly now and the next task folds them in.
+   - On `CHANGES`: read the cited `file:line` directly yourself (no separate `verifier` subagent). If **every** Important
+     finding is a false alarm (verified unreachable or already guarded in code), run
+     `python scripts/factory.py review-waive <ID> --why "<file:line rationale>"` and proceed to step 6 (no wasted fix round or
+     cap slot). If any non-blocking items belong in the next task, queue them with `factory.py carry add` and send only genuine
+     blocking bugs to the fix round.
+   Confirmed blocking findings or DEVICE=FAIL -> note `R1=$(awk '{print $1}' .tasks/.gate-pass)` (the tree hash only; the
+   stamp's signature is never passed on) -> **proportional guardrail**: for a recurring or structural bug class, add a
+   `Guardrail:` line to `.tasks/<ID>.md` that stays inside `Owns` (`type <...>` | `test <name>` | `property test <name>` |
+   in-`tests/` AST/import check; use `Guardrail: none` for one-off logic slips, and never put protected root lint/gate
+   configs in builder `Owns` — apply repo-wide lint config rules yourself later via `/factory-guardrail` + `commit-protected`)
+   -> **resume this task's builder** (`SendMessage`, or spawn fresh only if context is exhausted) *"Fix round: read
+   `.tasks/<ID>.review.md` / `.sec.md` / `.device.md` and the Guardrail lines"* -> gate -> one line per non-`none` guardrail
+   in `docs/guardrails.md` (`- <date> <bug class> -> <check> (<ID>)`) -> one re-check, diff-only, with the `recheck` model on
+   the same reviewer type: `"re-check <ID> since=<R1>"`. Still failing -> escalate to the human (`decisions add` / `findings add`);
    a security finding still open -> `python scripts/factory.py findings add "<sev> <file> - <what> | source: review | fix: <plan>"` (ship waits).
 6. **Commit.** Commit directly (`git add -A && git commit -m "type(scope): <ID> subject"`) when the builder's signed `.gate-pass`
    stamp covers the tree: `.githooks/pre-commit` verifies it for the exact `git write-tree` in milliseconds and re-runs `gate.sh`
    automatically if the tree changed (e.g. after `take` or a leader edit; under `"box_mode": "ship"` / `"off"` or legacy `"no_box"`,
-   re-run `bash scripts/gate.sh <ID>` yourself before committing if you edited anything after the builder). Update STATE.md. Next task.
-   The commit is refused when code changed after the task's review (`python scripts/factory.py review-status <ID>`
-   says VOID): run the one re-check it names (unless capped), then commit. Docs may change after a review.
+   re-run `bash scripts/gate.sh <ID>` yourself before committing if you edited anything after the builder). Mark any folded carry
+   items `python scripts/factory.py carry done C<n> --in <ID>`. Update STATE.md. Next task.
+   The commit is refused while a task review has unfixed `CHANGES` or code changed after the review (`python scripts/factory.py review-status <ID>`
+   says `REVIEW=CHANGES` or `REVIEW=VOID`): fix & re-check (or `review-waive` if all findings are false alarms), then commit. Docs may change after a review.
    `GATE=ERROR class=deps`: a dependency install or audit failed, or a manifest, lockfile or package-manager config
    differs from the last commit and you have not installed that set (the log names the files). The gate installs
    only what is committed. Read the change like code, then `bash scripts/box.sh install` and the gate again; a new
@@ -129,7 +133,9 @@ assumption -> fix the task file, `rm .tasks/<ID>.attempts`, **one fresh** builde
 and add it to the end-of-run question batch. Never re-spawn with the same prompt or edit the code yourself.
 
 ## `ship <feature>` (every task of the graph is committed)
-1. **Full gate** in the background: `GATE_BASE=<BASE> bash scripts/gate.sh --full <feature>`. FAIL -> 30-line tail:
+1. **Carry-forward sweep & full gate**: first check `python scripts/factory.py carry` — if open `.tasks/CARRY.md` items remain,
+   fold worthwhile ones into one small pre-ship cleanup commit (and mark `carry done C<n>` or `carry drop C<n> --why "..."`).
+   Then run the full gate in the background: `GATE_BASE=<BASE> bash scripts/gate.sh --full <feature>`. FAIL -> 30-line tail:
    build break -> one fix builder; SAST finding -> you triage (exploitable: fix + abuse test; not reachable:
    suppression with `suppression: not reachable <why>` in the commit message + `GATE_ALLOW_SUPPRESSION=1`; false
    positive: rule tuning). `class=deps` -> the dependency audit: patch or replace the package yourself.
@@ -167,22 +173,22 @@ and add it to the end-of-run question batch. Never re-spawn with the same prompt
    (`ui_reviewer` model, ship-only by default, max 8 key screenshots): *"ui review <feature> base=<BASE>
    shots=<paths>"*. If `.factory.json` sets `"second_opinion_cmd"`,
    run `python scripts/factory.py second-opinion <feature> --base <BASE>` whenever the feature matches
-   `"second_opinion_scope"` (`"s1_s2"` default, `"t2_plus"`, or `"all"`). CHANGES from code/security reviewer -> verify
-   with a fresh `verifier` agent when findings are `>=3`, ambiguous, or contested (for 1-2 clear `file:line` bugs, read
-   the cited lines directly; `ui-reviewer` CHANGES needs no second multimodal verify
-   agent because the screenshot is the evidence). **Live probe**: when `.factory.json` has a probe
+   `"second_opinion_scope"` (`"s1_s2"` default, `"t2_plus"`, or `"all"`; it bundles `.pack.md` + the unified diff automatically).
+   On `CHANGES` from any reviewer: read the cited `file:line` directly yourself (no separate `verifier` subagent). If every
+   Important finding of a review is a verified false alarm, run `python scripts/factory.py review-waive <feature> --kind <review|sec|ui> --why "<code rationale>"`.
+   **Live probe**: when `.factory.json` has a probe
    target (`"probe_start"`, or `"probe_mode": "remote"`) and any task is S1/S2, the `security-reviewer` also runs "probe <feature> base=<BASE>" (remote mode: it only writes the
    script; you read it, run `python scripts/factory.py probe-approve <script>` (the human gets one yes/no prompt naming the script and the address), then `bash scripts/box.sh probe <script> > .tasks/<feature>.probe.out 2>&1` yourself, and spawn it
    again with "probe results <feature>, output .tasks/<feature>.probe.out") (the API
    started in the box, the abuse cases sent for real). Confirmed findings, probe FAILs it explains, or a device FAIL
-   -> guardrail lines first (step 5 of the task loop) -> one fix builder -> gate -> commit (use a feature-level subject like `fix(<scope>): <what>`, not an already-committed task ID) -> one diff-only re-check per reviewer that said CHANGES, with the `recheck`
-   model: "re-check <feature> since=<sha before the fix>". After `ui-reviewer` CHANGES, `WEB=FAIL` or `DEVICE=FAIL`,
+   -> proportional in-`Owns` guardrail lines first (step 5 of the task loop) -> one fix builder -> gate -> commit (**always** use a feature-level subject like `fix(<scope>): <what>`, never an already-committed task ID) -> one diff-only re-check per feature reviewer that said `CHANGES`, with the `recheck`
+   model: `"re-check <feature> since=<sha before the fix>"` (never re-check already-committed task IDs at ship; an approved feature review automatically covers earlier task reviews). After `ui-reviewer` CHANGES, `WEB=FAIL` or `DEVICE=FAIL`,
    first re-run `web-tester` / `device-tester` / `python scripts/factory.py verify <feature>` (whichever made the
    screenshots) on the fix commit, so the `ui-reviewer` re-check judges fresh shots of the fixed UI, not the old ones.
    Still failing -> escalate to the human (`decisions add` / `findings add`);
    an unfixed security finding -> `factory.py findings add ...` (the full gate and CI then block until it is fixed or the human accepts it).
-   The pull request is refused while a feature review is VOID (code changed after it): `python scripts/factory.py
-   review-status <feature>` names the re-check (or `CAP_REACHED`).
+   The pull request is refused while a feature review has open `CHANGES` or is `VOID` (code changed after it): `python scripts/factory.py
+   review-status <feature>` names the open review, re-check, or `CAP_REACHED`.
 4. **Reality**: mark every `.tasks/REALITY.md` item the device test passed as `[x] (device-test)`. Ask the human
    only for what can't be scripted (camera quality, real network, feel, `[human]` checks), as one batched list.
    Done = no device FAIL, no open finding, the reviews approved. Open REALITY items (human checks, checks a busy

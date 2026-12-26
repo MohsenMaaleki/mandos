@@ -58,8 +58,8 @@ you just authored the spec against the repo; pass `--draft` to stop before branc
      as an optional question they may skip. Write what they give under `## Design notes`; omit the lines if they
      have none. The advisor reads both before it decides anything for them.
   Nothing applies (a copy change, a one-file fix): `none: <why>`.
-- **Task graph**, 1-7 tasks (prefer 1-4 cohesive vertical tasks): slice along real module/contract seams so tasks run in
-  parallel or verify independently. Never split a cohesive prototype port, single UI surface, or files sharing one
+- **Task graph**, 1-7 tasks (prefer 1-3 cohesive vertical tasks by default; use 4+ only along genuine parallel/module seams): slice along real module/contract seams so tasks run in
+  parallel or verify independently, never micro-slicing sequential edits in the same module into 5-7 tiny tasks. Never split a cohesive prototype port, single UI surface, or files sharing one
   generated bundle (`static/`, `dist/`) into sequential placeholder tasks that later tasks overwrite — keep an approved
   prototype port as one vertical task (up to ~1,000 lines) and build/diff committed bundles once on the final frontend
   task + `--full`. Shared files (contracts, migrations, lockfiles, root config, CI) go in a leader-owned first task;
@@ -97,7 +97,7 @@ you just authored the spec against the repo; pass `--draft` to stop before branc
 1. Run `python scripts/factory.py lint docs/specs/$0.md` (`SPEC=OK` or `SPEC=WARN` only). If `--draft` was passed, print
    the graph (`factory.py graph docs/specs/$0.md`) and open questions, and stop, ending with ``Next: `/factory-intake docs/specs/$0.md` ``.
 2. Otherwise complete readiness in this same turn (no redundant `/factory-intake` re-read):
-   - First archive the previous feature's `.tasks/T*` and `.tasks/DECISIONS.md` into `.tasks/archive/`, before any
+   - First archive the previous feature's `.tasks/T*`, `.tasks/DECISIONS.md`, and `.tasks/CARRY.md` into `.tasks/archive/`, before any
      `D<n>` of this feature is written to `.tasks/DECISIONS.md`.
    - Check `bash scripts/gate.sh --check`, `python scripts/factory.py findings`, `python scripts/factory.py trust`
      (`TRUST=OK` required before build), `python scripts/factory.py invariants status` (stale invariants owned by a task

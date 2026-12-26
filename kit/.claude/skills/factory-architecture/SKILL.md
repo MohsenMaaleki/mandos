@@ -38,7 +38,9 @@ and what is wrong, so a feature doesn't build on it without knowing. Nothing in 
    - Failure: what happens when the network, a service or the device stops halfway (retries, the same request
      twice, partial writes, offline)?
    - Change: which choice would be expensive to undo in a year (a public API, a stored format, an auth model, a
-     vendor only one part should know)? Is each one isolated behind one module?
+     vendor only one part should know)? Is each one isolated behind one module — and where layering matters (e.g. UI or
+     adapters never importing internal domain/DB modules directly), can a fast zero-dependency AST/import-boundary test
+     in `tests/` (`tests/test_layering.py` / `tests/architecture.test.ts`) enforce that seam in the normal gate?
    - Fit: is anything built for a scale this project doesn't have, or missing for the scale it has?
    A question about a technology or a practice you can't answer from the code: one `researcher` each (model =
    `researcher`), at most 3 in this run: *"research: <question>. Stack: <`python scripts/factory.py versions

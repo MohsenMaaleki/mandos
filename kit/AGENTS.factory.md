@@ -21,7 +21,7 @@ This repository uses the **mandos** build kit. Core guarantees live in `scripts/
 - **Core commands:**
   - State & planning: `python scripts/factory.py status | ready | next | lint <spec> | backlog | models | doctor`
   - Task verification: `bash scripts/gate.sh <ID>` (targeted fail-first invariants: `--red <ID>`; full deduplicated ship suite: `GATE_BASE=<sha> bash scripts/gate.sh --full <feature>`)
-  - Scope & review validity: `python scripts/factory.py check-owns <ID>`, `review-pack <ID|feature> [--base <sha>]`, `review-status <ID|feature>`
+  - Scope, review validity & carry queue: `python scripts/factory.py check-owns <ID>`, `review-pack <ID|feature> [--base <sha>]`, `review-status <ID|feature>`, `review-waive <ID|feature> [--kind review|sec|ui] --why "<reason>"`, `carry [list | add "<file:line - fix>" [--from <ID>] | done <C#> [--in <ID>] | drop <C#> --why "<reason>"]`
   - Isolated execution (`.factory.json` `"box"` + `"box_mode": "ship" | "strict" | "off"`): in `"strict"` mode run project code via `bash scripts/box.sh run "<cmd>"`; in `"ship"` mode task gates run on the host and `--full`/deps/probes run in Docker; `"off"` runs host-only with git hooks + CI. `"box_sync_out"` syncs committed generated dirs back directly.
   - Rendered UI & E2E proof: `bash scripts/web.sh check|shot|audit` (localhost only), `bash scripts/device.sh`, `python scripts/factory.py verify <feature>`, `second-opinion <name>`
   - Protected commits & approvals: `python scripts/factory.py commit-protected "<msg>" [--from .tasks/staged] --files <files>`, `trust [--accept]`, `denials [--clear]`, `telemetry [--since base | --clear]`

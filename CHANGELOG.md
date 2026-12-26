@@ -2,6 +2,22 @@
 
 All notable changes to **mandos** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.3.0 (2026-12-26)
+
+- **Lean review loop — unfixed `CHANGES` enforcement, `review-waive`, `verifier` removal, and `strong` re-checks:**
+  - **`review-status` blocks unfixed `CHANGES` (`scripts/factory.py`):** Previously `review_status()` only flagged code edits made *after* a review (`REVIEW=VOID`), allowing unfixed `VERDICT: CHANGES` on an unchanged tree to pass as `VALID`. `review_status()` now returns `REVIEW=CHANGES` (`rc=1`, printing `OPEN <path>`) until blocking findings are fixed and re-checked (or covered by an approved feature review), blocking task commits via `.githooks/commit-msg` + guard and `gh pr create` across every harness.
+  - **Leader false-alarm waivers (`factory.py review-waive`):** Added leader-only `python scripts/factory.py review-waive <ID|feature> [--kind review|sec|ui] --why "<code rationale>"` (blocked for subagents, refused if code changed after the review). Appends the rationale + `VERDICT: APPROVE` to `.tasks/<name>.<kind>.md`, records `WAIVED` on the current tree in `.tasks/reviews.log`, refunds the false-alarm round slot so `"max_review_rounds"` isn't burned, and tracks `waived=<n>` in `review-stats`.
+  - **Removed the redundant `verifier` middleman & upgraded `recheck`:** Removed `verifier` spawns and `"verify <findings file>"` prompts across `leader.md`, `reviewer.md`, `security-reviewer.md`, `factory-build`, and `factory-security` — the leader now inspects cited `file:line` directly in seconds (legacy `"models": {"verifier": ...}` overrides in `.factory.json` and historical `*.verify.md` files in `review-stats`/`review-eval` remain silently supported for backward compatibility). Upgraded `"recheck"` in `ROLE_TIERS["balanced"]` from `"fast"` → `"strong"` (`opus` on Claude) and instructed `re-check` to inspect immediate callers of changed function signatures/types.
+  - **No multi-recheck cascades at `ship` & diff-bundled `second-opinion`:** Clarified `factory-build` `ship` fix rounds so commits always use feature-level subjects and only re-check `<feature>` (never already-committed task IDs). `factory.py second-opinion` now embeds up to 40 KB of unified `git diff` alongside `.pack.md` in `$FACTORY_PROMPT` for headless single-prompt CLIs while keeping single-account fresh-context review as the universal default.
+- **"Fix in next task" carry-forward queue (`factory.py carry` / `.tasks/CARRY.md`):**
+  - Added leader-owned `python scripts/factory.py carry [list [--all] | add "<file:line - fix>" [--from <ID>] | done <C#> [--in <ID>] | drop <C#> --why "<reason>"]` and a `## Carry-forward (non-blocking, fold into next task)` section in `reviewer.md`.
+  - Non-blocking structural/edge tightenings no longer stall an otherwise clean task commit: open carry counts surface in `factory.py status` and `SessionStart`, fold into the next task touching those files (or a pre-ship sweep), are protected from subagent edits and `tidy`, and archive alongside `DECISIONS.md` on the next feature.
+- **Cohesive vertical slicing, proportional fix guardrails, and friction-free reviewer searches:**
+  - Fixed the fix-round `class=protected` trap in `factory-build`, `implementer.md`, and `leader.md`: builders keep fix-round guardrails inside `Owns:` (regression/property tests, types, or fast zero-dependency AST/import-boundary tests like `tests/test_layering.py` / `tests/architecture.test.ts`; `Guardrail: none` for one-off slips) instead of editing protected root linter/gate configs (which stay a leader `/factory-guardrail` + `commit-protected` step).
+  - Updated `factory-spec` and `factory-intake` to prefer `1-3` cohesive vertical tasks by default instead of micro-slicing sequential edits in one module, and instructed `reviewer.md` / `security-reviewer.md` to use `Read`/`Grep`/`Glob` tools for code searches (reserving `Bash` for read-only `git` and `box.sh`).
+- **Windows `selftest.sh` path fix & `0.3.0` regression suite:**
+  - Fixed Windows Git Bash `/tmp/...` → Windows Python path conversion (`cygpath -m`) in `selftest.sh`'s `upgrade` `.new` check, and added comprehensive `0.3.0` self-tests covering `REVIEW=CHANGES` blocking, `review-waive`, `carry`, `models`, and diff-bundled `second-opinion`.
+
 ## 0.2.2 (2026-12-23)
 
 - **Guard security hardening (`scripts/factory.py`):**

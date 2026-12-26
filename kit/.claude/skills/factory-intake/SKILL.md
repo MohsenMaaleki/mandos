@@ -47,10 +47,10 @@ run on the `reviewer` and `advisor` models from `python scripts/factory.py model
    and its `[blocking]` or `[note]` is right by the three tests: hard to undo, security, a cost that grows. A
    design problem you see that the notes miss is a QUESTION with your proposed `DF` line. Missing notes on a
    feature that stores data, adds an API or crosses a trust boundary: QUESTION); size
-   (>9 tasks or an oversized greenfield multi-subsystem task: split along real seams or cut; never force a ~300-line
+   (>9 tasks, micro-sliced tasks in one module instead of 1-3 cohesive vertical slices, or an oversized greenfield multi-subsystem task: merge micro-slices or split along real seams; never force a ~300-line
    split across a cohesive prototype port or single UI bundle like `static/`/`dist/` where splitting creates throwaway
    placeholders and serializes builds — merge artificial placeholder slices instead); unknowns (everything you had to assume).
-3. **Ask once**: first archive the previous feature's `.tasks/T*` and `.tasks/DECISIONS.md` into `.tasks/archive/`,
+3. **Ask once**: first archive the previous feature's `.tasks/T*`, `.tasks/DECISIONS.md`, and `.tasks/CARRY.md` into `.tasks/archive/`,
    so this feature's `D<n>` start in a fresh `.tasks/DECISIONS.md`. Then all questions in one batch (`.factory/leader.md`, Questions): `D1..Dn`, options, option 1 the safe
    default ("Park it, decide later" if sensitive, else "Let the advisor decide (rec: X)"). With the question
    dialog (doctor's "questions" line says dialog): AskUserQuestion, 4 questions per call; a dialog nobody answers

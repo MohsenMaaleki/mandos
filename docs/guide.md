@@ -30,7 +30,7 @@ guarantee in the most stable layer that can hold it.**
 | A design choice that is hard to undo is decided by a person, once, and remembered | `factory.py lint` fails an approved spec that carries a `[blocking]` design finding without an outcome; `docs/decisions.md` and `docs/architecture.md` are leader-owned | agent writes to them are refused |
 | A rule "for any input" is tested beyond its examples, by a test that can fail | `gate.sh` reads each test a spec names under `## Invariants` (`class=invariant`): generated inputs or a counted loop over every case, and a signed fail-first record (`gate.sh --red`, default for `S1`/`S2` + `Re-prove:`, opt-in for `S0` via `"invariant_red": true`) | - |
 | Irreversible product actions are guarded | `factory.py lint` fails `## One-way doors` entries lacking a guard + test and warns on `T0`/`S0`; reviewers block missing guards | - |
-| A review covers the code that lands and never loops forever | verdicts bind to `.pack.md` `Tree:`; `.githooks/commit-msg` blocks `VOID` task commits across every harness; task reviews scope to `Owns` and are covered by matching approved feature reviews | commits and `gh pr create` (on the feature's branch) refuse `VOID` reviews; `PreToolUse` on `Agent` enforces `"max_review_rounds"` (default 2) and leader task-commit `Owns` |
+| A review covers the code that lands and never loops forever | verdicts bind to `.pack.md` `Tree:`; `.githooks/commit-msg` blocks both unfixed `CHANGES` and `VOID` task commits across every harness (`review-waive --why` logs false-alarm waivers without burning a round); task reviews scope to `Owns` and are covered by matching approved feature reviews | commits and `gh pr create` (on the feature's branch) refuse open `CHANGES` and `VOID` reviews; `PreToolUse` on `Agent` enforces `"max_review_rounds"` (default 2) and leader task-commit `Owns` |
 | Task edits stay within `Owns:` across every harness | `gate.sh` checks `factory.py check-owns <ID>` (`class=owns`, off with `"owns_check": false`) before stamping | builder hand-back hook also enforces `Owns:` |
 | Unmerged PR stacks and open reality checks don't pile up | `factory.py branch` / `launch-leader.sh` check `"max_stacked_prs"` (default 3) and `"max_open_reality"` (default 15) | - |
 | Leader protocol doesn't tax subagent context | `.factory/leader.md` is trust-locked and Edit-denied; `CLAUDE.factory.md` is 8 lines | `SessionStart` loads `.factory/leader.md` for the leader only |
@@ -137,9 +137,12 @@ The model of each role comes from the project's preset (`python scripts/factory.
   edits app code and reaches nothing but loopback addresses.
 - **Reviewer** (`reviewer`): plan review (only when it pays), one feature review, a per-task review for a foundational
   T2 task (one that later tasks build on); correctness, and at ship the `S1` threat notes and their abuse tests when no
-  security reviewer runs; reads `REVIEW.md` and the review pack first; lists `## Unchecked / Blind spots`; second rounds
-  are diff-only, on the `recheck` model. Never the author. Never more than one at a time per review.
-- **Verifier** (the `reviewer` agent in verify mode, a fresh one): checks another reviewer's findings before anyone fixes them.
+  security reviewer runs; reads `REVIEW.md` and the review pack first; separates blocking `Important` bugs from
+  non-blocking `## Carry-forward` items (`factory.py carry`, folded into the next task so clean commits don't stall);
+  lists `## Unchecked / Blind spots`; second rounds check the fix diff and immediate callers of changed signatures on
+  the `recheck` model (`strong` / `opus` in `balanced`). Never the author. Never more than one at a time per review.
+  On `CHANGES`, the leader reads cited `file:line` directly (waiving pure false alarms via `factory.py review-waive --why`
+  instead of spawning a separate verifier middleman).
 - **Security reviewer** (`security-reviewer`, vetted security skills preloaded): S2 tasks before their commit; at ship
   when a task is S2, or the diff touches dependencies, CI or a Dockerfile, or a live probe runs (every feature with
   `"always_security_review": true`); on-demand audits via `/factory-security` and milestone audits. Findings need an attack path; the ones not fixed in the fix
@@ -463,7 +466,17 @@ A rule for reviewers that runs only when a line the diff adds matches `trigger` 
 answers each. `factory.py checks add` needs two sightings of the mistake; `factory.py checks` shows how often each
 one triggered and marks one that nothing triggered for 60 days `PRUNE?`. At most 20 lines.
 
-### `.tasks/<name>.verify.md` (the verifier's file; `factory.py review-stats` counts these)
+### `.tasks/CARRY.md` (the leader's "fix in next task" queue; `factory.py carry`)
+```
+# Carry-forward queue (non-blocking review items to fold into the next task or a pre-ship sweep)
+- [ ] C1 (from T01, 2026-12-26) src/api/orders.ts:48 - extract shared timeout constant
+- [x] C2 (from T01, 2026-12-26) src/ui/Cart.tsx:91 - memoize derived line total -> done in T02
+```
+Non-blocking `## Carry-forward` items from an `APPROVE` review go here (`python scripts/factory.py carry add "<file:line - fix>" --from <ID>`),
+are surfaced by `factory.py status` and `SessionStart`, and get folded into the next task touching those files (or a small
+pre-ship cleanup commit) without holding up the current commit.
+
+### `.tasks/<name>.verify.md` (optional/historical verification records; `factory.py review-stats` also counts `CONTEST:` and `WAIVED`)
 ```
 # <name> - verification of .tasks/<name>.review.md
 VERDICT: CHANGES

@@ -9,7 +9,8 @@ You are the leader. A mistake happened (`$ARGUMENTS`). Turn its whole **bug clas
 ## Loop
 1. **Classify** the cheapest check that catches the whole class (pick the highest rung that fits):
    - **Type / schema constraint**: makes the bad state unrepresentable at compile time.
-   - **Lint rule** (with an error message naming the right fix): bans the bad pattern everywhere in the repo.
+   - **AST / import-boundary test in `tests/`** (e.g. `tests/test_layering.py` using Python `ast`, or `tests/architecture.test.ts`): enforces module layering or banned call patterns inside the normal test suite in milliseconds without touching protected root linter configs.
+   - **Lint rule** (with an error message naming the right fix): bans the bad pattern everywhere in the repo (commit root config changes via `commit-protected`).
    - **Regression / property test**: fails on the broken behavior and passes on the fix.
    - **Diff-triggered review check** (`.factory/checks.md`): only when no automated check can catch it *and* the mistake has **two sightings** (`python scripts/factory.py checks add "<trigger regex>" "<what to verify>" "<sighting 1>" "<sighting 2>" [--paths <regex>]`).
    - **Prose** (`REVIEW.md` or `CLAUDE.md`): last resort only, and state why no runnable check can catch it.

@@ -2930,14 +2930,15 @@ echo '{"permissions": {"allow": ["Bash(python scripts/factory.py trust --accept*
 o="$(fa trust | tail -1)"; case "$o" in TRUST=CHANGED*settings.local.json*) ok ;; *) bad "kit-script allow rule in settings.local.json should flip TRUST=CHANGED: $o";; esac
 rm -f .claude/settings.local.json .githooks/commit-msg.new
 # 8. upgrade: locally customized file whose kit template did NOT change produces no .new spam
-UPK="$TA/upk"; mkdir -p "$UPK"; cp -R "$PLUG/." "$UPK/"
+UPK="$TA/upk"; UPKW="$UPK"; command -v cygpath >/dev/null 2>&1 && UPKW="$(cygpath -m "$UPK")"
+mkdir -p "$UPK"; cp -R "$PLUG/." "$UPK/"
 mkdir -p .factory; cp "$UPK/.factory/kit.json" .factory/kit.json; cp "$UPK/REVIEW.md" REVIEW.md
 printf '\n# custom repo rule\n' >> REVIEW.md
-fa upgrade "$UPK" --apply >/dev/null
+fa upgrade "$UPKW" --apply >/dev/null
 [ ! -f REVIEW.md.new ] && grep -q 'custom repo rule' REVIEW.md && ok || bad "upgrade should not write REVIEW.md.new when kit template is unchanged"
 printf '\n# new kit review template\n' >> "$UPK/REVIEW.md"
-"$PYC" -I -B "$UPK/scripts/factory.py" manifest --set-version 9.9.99 >/dev/null
-fa upgrade "$UPK" --apply >/dev/null
+"$PYC" -I -B "$UPKW/scripts/factory.py" manifest --set-version 9.9.99 >/dev/null
+fa upgrade "$UPKW" --apply >/dev/null
 [ -f REVIEW.md.new ] && ok || bad "upgrade should write REVIEW.md.new when kit template actually changed"
 rm -f REVIEW.md.new
 # 9. web-tester helper script allowed under .tasks/web/*.mjs (images still denied)
@@ -3041,6 +3042,62 @@ for r in \
   case "$o" in TRUST=CHANGED*settings.local.json*) ok ;; *) bad "risky/wildcard local allow rule [$r] should flip TRUST=CHANGED: $o";; esac
 done
 rm -f .claude/settings.local.json
+# 0.3.0 regressions: unfixed CHANGES blocks commit/PR, review-waive unblocks + refunds round, carry queue, balanced recheck=strong + legacy verifier override tolerated, second-opinion bundles diff
+rm -f .tasks/reviews.log .tasks/T01.review.md .tasks/feat-c.review.md .tasks/STATE.md .tasks/CARRY.md
+git checkout -q -- .factory.json src/a.ts
+# 1. unfixed VERDICT: CHANGES blocks review-status, check-commit, task commit, and gh pr create
+printf '# T01 review\nVERDICT: CHANGES\n## Findings (Important, blocking)\n1. src/a.ts:1 - bug\n' > .tasks/T01.review.md
+allowed "$(AG 1 SubagentHandback '{"message":"VERDICT=CHANGES findings=1 file=.tasks/T01.review.md"}' reviewer)" "0.3.0: CHANGES verdict recorded on T01"
+o="$(fa review-status T01)"; rc=$?
+case "$rc|$o" in "1|"*"OPEN  .tasks/T01.review.md"*"REVIEW=CHANGES name=T01"*"open=1 rounds=1/2"*) ok ;; *) bad "unfixed CHANGES should exit 1 with REVIEW=CHANGES: $rc $o";; esac
+printf 'feat: T01 ship with unfixed review\n' > .tasks/cmsg
+fa check-commit .tasks/cmsg >/dev/null; [ $? = 1 ] && ok || bad "check-commit should block unfixed CHANGES"
+rm -f .tasks/cmsg
+denied "$(AG 0 Bash "$(gb 'git commit -m "feat: T01 ship with unfixed review"')")" "leader git commit blocked while T01 has unfixed CHANGES"
+printf 'Feature: feat-c   Spec: docs/specs/feat-a.md   Branch: feat/feat-c\nPhase: ship\n' > .tasks/STATE.md
+printf '# feat-c review\nVERDICT: CHANGES\n## Findings (Important, blocking)\n1. src/a.ts:1 - bug\n' > .tasks/feat-c.review.md
+allowed "$(AG 1 SubagentHandback '{"message":"VERDICT=CHANGES findings=1 file=.tasks/feat-c.review.md"}' reviewer)" "0.3.0: CHANGES verdict recorded on feat-c"
+denied "$(AG 0 Bash "$(gb 'gh pr create --head feat/feat-c --title x --body y')")" "leader gh pr create blocked while feat-c has unfixed CHANGES"
+# 2. review-waive: leader-only, requires >=10-char --why and unchanged tree, unblocks commit, refunds round slot, voids if edited after
+denied "$(AG 1 Bash "$(gb 'python scripts/factory.py review-waive T01 --why "agent tries to waive its own review"')")" "agent cannot run review-waive"
+fa review-waive T01 --why "too short" >/dev/null; [ $? = 2 ] && ok || bad "review-waive should reject short --why"
+rm -f .tasks/STATE.md
+o="$(fa review-waive T01 --why "src/a.ts:1 is already validated upstream before reaching this helper")"
+case "$o" in "REVIEW=WAIVED name=T01 kind=review"*"rounds=0/2"*) ok ;; *) bad "review-waive T01 should succeed and refund round: $o";; esac
+o="$(fa review-status T01 | tail -1)"; rc=$?
+case "$rc|$o" in "0|REVIEW=VALID name=T01"*"rounds=0/2"*) ok ;; *) bad "review-status after review-waive should be VALID with rounds=0/2: $rc $o";; esac
+o="$(fa review-stats | tail -1)"; case "$o" in *"waived=1"*) ok ;; *) bad "review-stats should count waived rounds: $o";; esac
+allowed "$(AG 0 Bash "$(gb 'git commit -m "feat: T01 waived false alarm"')")" "leader git commit allowed after review-waive"
+echo 'export const x = 777;' > src/a.ts
+o="$(fa review-status T01 | tail -1)"; case "$o" in "REVIEW=VOID name=T01"*) ok ;; *) bad "code edit after review-waive must still void review: $o";; esac
+fa review-waive feat-c --why "src/a.ts changed since feat-c review so waiving must fail" >/dev/null
+[ $? = 1 ] && ok || bad "review-waive must refuse when code changed after the CHANGES review"
+git checkout -q -- src/a.ts; rm -f .tasks/reviews.log .tasks/T01.review.md .tasks/feat-c.review.md
+# 3. carry queue (.tasks/CARRY.md): add, list, status/render_state, done, drop, and agent write/command blocks
+o="$(fa carry)"; [ "$o" = "CARRY=EMPTY open=0 done=0 dropped=0" ] && ok || bad "carry empty: $o"
+o="$(fa carry add "src/a.ts:10 - tighten timeout constant" --from T01)"; case "$o" in "CARRY=ADDED id=C1 open=1"*) ok ;; *) bad "carry add C1: $o";; esac
+o="$(fa carry add "src/a.ts:22 - extract error helper")"; case "$o" in "CARRY=ADDED id=C2 open=2"*) ok ;; *) bad "carry add C2: $o";; esac
+o="$(fa status)"; case "$o" in *"2 open item(s)"*|*"open carry-forward items: 2"*) ok ;; *) bad "status should surface open carry count: $o";; esac
+denied "$(AG 1 Bash "$(gb 'python scripts/factory.py carry done C1')")" "agent cannot run carry command"
+denied "$(AG 1 Write "{\"file_path\":\"$AW/.tasks/CARRY.md\",\"content\":\"x\"}")" "agent cannot Write .tasks/CARRY.md"
+denied "$(AG 1 Bash "$(gb 'echo x >> .tasks/CARRY.md')")" "agent cannot redirect into .tasks/CARRY.md"
+o="$(fa carry done C1 --in T02)"; case "$o" in "CARRY=DONE id=C1 open=1"*) ok ;; *) bad "carry done C1: $o";; esac
+o="$(fa carry drop C2 --why "superseded by refactor")"; case "$o" in "CARRY=DROPPED id=C2 open=0"*) ok ;; *) bad "carry drop C2: $o";; esac
+o="$(fa carry list --all | tail -1)"; [ "$o" = "CARRY=OK open=0 done=1 dropped=1 file=.tasks/CARRY.md" ] && ok || bad "carry list --all: $o"
+rm -f .tasks/CARRY.md
+# 4. models: balanced sets recheck=opus (strong), verifier removed from active roles, legacy "verifier" override tolerated silently
+o="$(fa models | tail -1)"
+case "$o" in *"recheck=opus"*) case "$o" in *verifier=*) bad "verifier should be removed from active MODEL_ROLES: $o";; *) ok ;; esac ;; *) bad "balanced preset should map recheck=opus: $o";; esac
+echo '{"no_box": "x", "models_preset": "balanced", "models": {"verifier": "sonnet"}}' > .factory.json
+o="$(fa models | tail -1)"; case "$o" in "MODELS=OK preset=balanced"*) ok ;; *) bad "legacy verifier key in models should be tolerated: $o";; esac
+o="$(fa doctor | grep -E '^[A-Z]+ +models:')"; case "$o" in OK*) ok ;; *) bad "doctor should not fail on legacy verifier override: $o";; esac
+# 5. second-opinion embeds unified diff inside $FACTORY_PROMPT
+echo 'export const secondOpinionDiffMarker = 42;' > src/a.ts
+fa review-pack T01 >/dev/null
+echo '{"no_box": "x", "second_opinion_cmd": "grep -q \"## Unified diff\" \"$FACTORY_PROMPT\" && grep -q \"secondOpinionDiffMarker\" \"$FACTORY_PROMPT\" && echo \"VERDICT: APPROVE\""}' > .factory.json
+fa trust --accept >/dev/null
+o="$(fa second-opinion T01 | tail -1)"; case "$o" in SECOND_OPINION=OK*name=T01*) ok ;; *) bad "second-opinion should bundle unified diff in prompt: $o";; esac
+git checkout -q -- .factory.json src/a.ts; rm -f .tasks/T01.pack.md .tasks/T01.second-opinion*
 cd "$T"; rm -rf "$TA"
 
 echo "selftest: $pass passed, $failn failed"

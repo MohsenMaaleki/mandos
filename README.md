@@ -7,7 +7,7 @@
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-0.2.0-0B63CE?style=flat-square" alt="Version 0.2.0" />
+    <img src="https://img.shields.io/badge/version-0.3.0-0B63CE?style=flat-square" alt="Version 0.3.0" />
     <img src="https://img.shields.io/badge/agents-Claude%20%C2%B7%20Codex%20%C2%B7%20Gemini%20%C2%B7%20Cursor-1E293B?style=flat-square" alt="Agents: Claude, Codex, Gemini, Cursor" />
     <img src="https://img.shields.io/badge/box__mode-ship%20%C2%B7%20strict%20%C2%B7%20off-0F766E?style=flat-square" alt="Box modes: ship, strict, off" />
     <img src="https://img.shields.io/badge/license-MIT-334155?style=flat-square" alt="License: MIT" />
@@ -138,6 +138,7 @@ go                          # Build tasks (in parallel worktrees), run gated che
 CLI health, bottleneck analysis, cleanup & client handover:
 ```bash
 python scripts/factory.py doctor          # Full health check (hooks, Docker, trust, gate speed)
+python scripts/factory.py carry           # "Fix in next task" queue from non-blocking review items
 python scripts/factory.py telemetry       # Gate/box timings, hook friction & hotspots
 python scripts/factory.py tidy --apply    # Prune old logs, screenshots, APKs & closed notes
 python scripts/factory.py export <dir>    # Clean client handover with zero kit files or leaks
@@ -157,7 +158,7 @@ Cheapest and most deterministic checks run first — each layer catches what the
 | **1. Static & scope** | Lint, types, formatting, `Owns:` file boundaries, secret scan, zero escape hatches (`@ts-ignore`, `noqa`, `HACK`) or silent suppressions | `scripts/gate.sh`, `gitleaks`, `semgrep` |
 | **2. Tests & invariants** | Unit tests, property/exhaustive invariants (proved failing first via `--red`), acceptance test proof | Host or offline Docker box (`scripts/box.sh`) |
 | **3. Real execution** | Headless localhost web checks (`web.sh`), Android/iOS runs (`device.sh`), live API abuse probes, custom `verify.cmd` | Host runners + isolated dev targets |
-| **4. Independent review** | Fresh-context code review, finding verifier, optional cross-model `second-opinion`, security & visual UI review | Separate reviewer sessions + commit hooks |
+| **4. Independent review** | Fresh-context single-account review (default), `strong` diff+caller re-checks, carry-forward queue (`carry`), false-alarm waivers (`review-waive`), optional diff-bundled cross-model `second-opinion`, security & visual UI review | Separate reviewer sessions + commit hooks |
 | **5. Human sign-off** | PR summary with explicit blind spots (`What checks did NOT cover`), `ASSUMPTION:` notes, one-way door guards, and optional evidence pack | You |
 
 </details>
@@ -165,7 +166,7 @@ Cheapest and most deterministic checks run first — each layer catches what the
 <details>
 <summary><strong>Model routing &amp; cost presets (balanced · quality · economy)</strong></summary>
 
-Presets map 13 roles to abstract capability tiers (`frontier`, `strong`, `fast`) resolved for your configured `"harness"`:
+Presets map 12 roles to abstract capability tiers (`frontier`, `strong`, `fast`) resolved for your configured `"harness"`:
 
 | Tier | `claude` | `codex` / `gemini` / `cursor` / `generic` |
 |---|---|---|
@@ -173,7 +174,7 @@ Presets map 13 roles to abstract capability tiers (`frontier`, `strong`, `fast`)
 | **`strong`** | `opus` | `strong` *(primary coding model)* |
 | **`fast`** | `sonnet` | `fast` *(fast/mini/flash model)* |
 
-- **`balanced`** *(default)*: `strong` for planning, reviews, security, and risky tasks; `fast` for well-specified builds and runners.
+- **`balanced`** *(default)*: `strong` for planning, reviews, re-checks, security, and risky tasks; `fast` for well-specified builds and runners.
 - **`quality`**: `frontier` on planning, reviews, security, UI review, and risky tasks.
 - **`economy`**: `fast` almost everywhere, keeping `strong` on leader, security, and challenger.
 
@@ -186,7 +187,7 @@ Override any role in `.factory.json` (e.g. `"models": {"builder": "strong"}`) an
 
 - **Planning & independence:** Architecture audits, version-checked specs, decision records (`docs/decisions.md`), an **advisor** that reads project memory and parks big tradeoffs, and a blind **challenger** that argues against hard-to-undo choices.
 - **Isolation & gates:** Stamped fast/full gates (`gate.sh`), proportional Docker `box_mode` (`ship`/`strict`/`off`), HMAC-checked fast install skip, read-only external data mounts (`read_only_dirs` + `dirs copy-in`), atomic locks, and base-branch-pinned CI.
-- **Verification & security:** Fresh-context reviewers, finding verifier before fix rounds, feature-scoped review round caps, optional cross-model `second-opinion`, `/factory-security`, `/factory-guardrail`, live API abuse probes, and reviewer evals.
+- **Verification & security:** Single-account fresh-context reviewers, `strong` re-checks, `.tasks/CARRY.md` ("fix in next task" queue), `review-waive` for logged false alarms, feature-scoped review round caps, optional diff-bundled cross-model `second-opinion`, `/factory-security`, `/factory-guardrail`, live API abuse probes, and reviewer evals.
 - **Inspiration:** Built on real-world practices from the Claude Code team's code review & verification guides, Anthropic's fresh-context review pattern, Lauren Tan (*All Code Is Slop*), Addy Osmani (anti-rubber-stamping), Cursor's `pstack`, Chainguard Harness, Expo EAS / `agent-device`, and `secskills-core`.
 
 </details>
@@ -218,5 +219,5 @@ Start with [`docs/guide.md`](docs/guide.md), or jump straight to a topic:
 
 ---
 
-**Status:** `0.2.2` — used daily, actively evolving (see [CHANGELOG.md](CHANGELOG.md)).  
+**Status:** `0.3.0` — used daily, actively evolving (see [CHANGELOG.md](CHANGELOG.md)).  
 **License:** MIT — see [LICENSE](LICENSE).

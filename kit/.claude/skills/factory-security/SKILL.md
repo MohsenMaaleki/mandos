@@ -1,6 +1,6 @@
 ---
 name: factory-security
-description: Run an on-demand security audit anytime (whole repo, since a commit/tag, or on a specific folder/module) without tying it to a feature build — combines deterministic scans, a fresh security-reviewer pass with finding verification, optional live API probes, and `.factory/findings.md` tracking.
+description: Run an on-demand security audit anytime (whole repo, since a commit/tag, or on a specific folder/module) without tying it to a feature build — combines deterministic scans, a fresh security-reviewer pass with direct leader verification, optional live API probes, and `.factory/findings.md` tracking.
 argument-hint: "[<path> | --since <sha|tag>] [--probe]"
 allowed-tools: Bash(python *), Bash(python3 *), Bash(git *), Bash(bash scripts/box.sh check*), Bash(bash scripts/box.sh status), Bash(bash scripts/box.sh probe *)
 ---
@@ -35,10 +35,11 @@ Argument: `$ARGUMENTS`.
    - **Targeted module / full-boundary mode** (`<path>`, or first-ever audit with no prior tag):
      *"targeted audit <paths> (read `docs/architecture.md` `## Boundaries` if present). Trace untrusted inputs from
      entry points to sinks, verify authn/authz and invariants, and write `.tasks/security-audit.sec.md`."*
-4. **Verify findings (anti-hallucination)**:
-   - On `CHANGES`: if `findings >= 3` or any attack path looks ambiguous, spawn one fresh `security-reviewer`
-     (`verifier` model) with *"verify .tasks/security-audit.sec.md"* (only `CONFIRMED` findings count). For 1–2 clear
-     `file:line` findings, read the cited lines yourself and drop anything clearly unreachable.
+4. **Verify findings directly (anti-hallucination)**:
+   - On `CHANGES`: read each cited `file:line` and trace the entry-to-sink path yourself (run an existing test via
+     `box.sh run` if needed; no separate `verifier` subagent). Drop unreachable claims; if every Important finding in
+     `.tasks/security-audit.sec.md` is a verified false alarm, waive it with
+     `python scripts/factory.py review-waive security-audit --kind sec --why "<code rationale>"`.
 5. **Optional live probe (`--probe`)**:
    - Only when `--probe` was passed and `.factory.json` sets `"probe_start"` or `"probe_mode": "remote"`.
    - Spawn `security-reviewer` with *"probe security-audit base=<sha>"*. In `remote` mode it stops with

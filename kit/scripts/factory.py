@@ -45,11 +45,15 @@
   python factory.py challenge-eval [score]           does the challenger object to known flaws and stay quiet on sound proposals?
   python factory.py architecture                     ARCH=OK|STALE|MISSING|CLASH: is docs/architecture.md (or architecture_path) there and current?
   python factory.py versions [<package> ...]         the exact version of a package from the lockfiles (a spec designs for that one)
-  python factory.py review-stats                     reviewer noise: findings a verifier rejected, findings builders contested
+  python factory.py review-stats                     reviewer noise: contested/waived findings and historical .verify.md records
   python factory.py review-eval [add <base>..<head> "<file> - <what>" ["<found by>"] | add-clean <base>..<head> "<why it has no bug>" | list | score <E#>]
                                                      reviewer evals (docs/review-evals.md): missed bugs, and clean changes the reviewer must not flag
-  python factory.py review-status <ID|feature>       REVIEW=VALID|VOID|NONE: does the last review still cover the code (docs may change after it)?
-  python factory.py second-opinion <name> [--base <sha>]  run optional .factory.json "second_opinion_cmd" on .tasks/<name>.pack.md; refused while `trust` is not OK
+  python factory.py review-status <ID|feature>       REVIEW=VALID|CHANGES|VOID|NONE: does an approved review cover the current code?
+  python factory.py review-waive <ID|feature> [--kind review|sec|ui] --why "<reason>"
+                                                     waive an open false-alarm CHANGES review with a logged code rationale
+  python factory.py carry [list [--all] | add "<file:line - fix>" [--from <ID>] | done <C#> [--in <ID>] | drop <C#> --why "<reason>"]
+                                                     .tasks/CARRY.md: non-blocking review items folded into the next task or pre-ship sweep
+  python factory.py second-opinion <name> [--base <sha>]  run optional .factory.json "second_opinion_cmd" on .tasks/<name>.pack.md + diff; refused while `trust` is not OK
   python factory.py verify <name>                    run optional .factory.json "verify_cmd" (or the first line of scripts/verify.cmd) real-user
                                                      verification (proof -> .tasks/verify/); refused while `trust` is not OK
   python factory.py checks [add "<trigger regex>" "<what to verify>" "<sighting 1>" "<sighting 2>" [--paths <regex>]]
@@ -223,9 +227,11 @@ def status(root):
              and not (up and t.get("upstream"))]
     waiting = [t for k, t in sorted(tasks.items()) if k not in done | blocked and t not in ready]
     rp = root / ".tasks" / "REALITY.md"
+    cp = root / ".tasks" / "CARRY.md"
     return {"spec": str(spec.relative_to(root)).replace("\\", "/") if spec else None, "base": base, "tasks": tasks,
             "done": sorted(done), "ready": ready, "waiting": waiting, "blocked": sorted(blocked),
             "reality_open": len(re.findall(r"^\s*-\s*\[ \]", read(rp), re.M)) if rp.is_file() else 0,
+            "carry_open": len(re.findall(r"^\s*-\s*\[ \]\s+C\d+\b", read(cp), re.M)) if cp.is_file() else 0,
             "log": git(root, "log", "--oneline", "-n", "8")[1].strip()}
 
 
@@ -247,6 +253,10 @@ def render_state(root):
                   "  waiting: " + (", ".join(t["id"] for t in st["waiting"]) or "-"),
                   "  blocked: " + (", ".join(st["blocked"]) or "-"),
                   f"  open reality items: {st['reality_open']}"]
+        if st.get("carry_open"):
+            lines.append(f"  open carry-forward items: {st['carry_open']} (.tasks/CARRY.md — fold into next task or pre-ship sweep)")
+    elif st.get("carry_open"):
+        lines += ["", f"Carry-forward queue (.tasks/CARRY.md): {st['carry_open']} open item(s) — run `python scripts/factory.py carry`."]
     if st["log"]:
         lines += ["", "Recent commits:"] + ["  " + l for l in st["log"].splitlines()]
     return "\n".join(lines)
@@ -2789,9 +2799,9 @@ def shell_check(root, cmd, cwd=None, depth=0):
                     "path). Name the file in full from the repository root, e.g. `.tasks/<ID>.notes.md`.")
     # The leader's own files: the SessionStart hook loads STATE.md and AUTOPILOT.md into the leader's context, so a
     # builder that could write them could switch autopilot on or slip in instructions. Agents read them with Read only.
-    if re.search(r"(?i)(?:^|[^\w.-])\.tasks[/\\]+(?:AUTOPILOT|STATE|DECISIONS|REALITY|TODO|LAUNCH)\.md", cmd) or \
-       re.search(r"(?i)\b(?:AUTOPILOT|STATE|DECISIONS|REALITY|TODO|LAUNCH)\.md\b", cmd) and re.search(r"\.tasks\b", cmd):
-        return ("The leader's state files (.tasks/STATE.md, AUTOPILOT.md, DECISIONS.md, REALITY.md, TODO.md, LAUNCH.md) are "
+    if re.search(r"(?i)(?:^|[^\w.-])\.tasks[/\\]+(?:AUTOPILOT|STATE|DECISIONS|REALITY|TODO|LAUNCH|CARRY)\.md", cmd) or \
+       re.search(r"(?i)\b(?:AUTOPILOT|STATE|DECISIONS|REALITY|TODO|LAUNCH|CARRY)\.md\b", cmd) and re.search(r"\.tasks\b", cmd):
+        return ("The leader's state files (.tasks/STATE.md, AUTOPILOT.md, DECISIONS.md, REALITY.md, TODO.md, LAUNCH.md, CARRY.md) are "
                 "written only by the leader; read them with the Read tool. Put your notes in .tasks/<ID>.notes.md.")
     for head, args, raw in segments(host_cmd):
         seg = " ".join([raw] + args)
@@ -4071,7 +4081,8 @@ def doctor(root):
     mpreset, mplan, mprob = model_plan(root)
     mover = cfg.get("models") if isinstance(cfg.get("models"), dict) else {}
     heavy_ids = {"opus", "fable", "gpt-5.4", "gemini-2.5-pro", "strong", "frontier"}
-    shadowed = ([r for r in ("builder", "recheck", "verifier") if r in mover and str(mover[r]).strip().lower() in heavy_ids]
+    ptiers = ROLE_TIERS.get(mpreset) or {}
+    shadowed = ([r for r in ("builder", "recheck") if ptiers.get(r) == "fast" and r in mover and str(mover[r]).strip().lower() in heavy_ids]
                 if mpreset in ("economy", "balanced") else [])
     mwarn = (f"; WARNING: \"models\" overrides pin {', '.join(shadowed)} to strong/frontier despite preset {mpreset} — remove stale overrides in .factory.json to save cost/time"
              if shadowed else "")
@@ -5783,8 +5794,7 @@ MODEL_ROLES = [  # role, what it does, agent type the leader spawns
     ("builder", "builds a normal task (T0/T1)", "implementer"),
     ("builder_risky", "builds a T2 or S2 task", "implementer"),
     ("reviewer", "first review of a task or feature", "reviewer"),
-    ("recheck", "second round: checks only the fix", "reviewer"),
-    ("verifier", "confirms or rejects a finding", "reviewer / security-reviewer"),
+    ("recheck", "second round: checks only the fix", "reviewer / security-reviewer"),
     ("security", "security review, live probe, milestone audit", "security-reviewer"),
     ("device", "device tests and the explore run", "device-tester"),
     ("advisor", "decides small questions nobody answered", "advisor"),
@@ -5793,14 +5803,15 @@ MODEL_ROLES = [  # role, what it does, agent type the leader spawns
     ("ui_reviewer", "multimodal visual/UX review of rendered screenshots at ship", "ui-reviewer"),
     ("web", "rendered localhost web checks (screenshots, console, overflow)", "web-tester"),
 ]
+DEPRECATED_MODEL_ROLES = {"verifier"}  # accepted silently in .factory.json "models" so upgraded repos stay warning-free
 HARNESSES = ("claude", "codex", "gemini", "cursor", "generic")
 ROLE_TIERS = {
-    "balanced": {"leader": "strong", "builder": "fast", "builder_risky": "strong", "reviewer": "strong", "recheck": "fast",
-                 "verifier": "fast", "security": "strong", "device": "fast", "advisor": "strong", "researcher": "strong", "challenger": "strong", "ui_reviewer": "strong", "web": "fast"},
+    "balanced": {"leader": "strong", "builder": "fast", "builder_risky": "strong", "reviewer": "strong", "recheck": "strong",
+                 "security": "strong", "device": "fast", "advisor": "strong", "researcher": "strong", "challenger": "strong", "ui_reviewer": "strong", "web": "fast"},
     "quality": {"leader": "frontier", "builder": "strong", "builder_risky": "frontier", "reviewer": "frontier", "recheck": "strong",
-                "verifier": "strong", "security": "frontier", "device": "fast", "advisor": "frontier", "researcher": "strong", "challenger": "frontier", "ui_reviewer": "frontier", "web": "fast"},
+                "security": "frontier", "device": "fast", "advisor": "frontier", "researcher": "strong", "challenger": "frontier", "ui_reviewer": "frontier", "web": "fast"},
     "economy": {"leader": "strong", "builder": "fast", "builder_risky": "fast", "reviewer": "fast", "recheck": "fast",
-                "verifier": "fast", "security": "strong", "device": "fast", "advisor": "fast", "researcher": "fast", "challenger": "strong", "ui_reviewer": "fast", "web": "fast"},
+                "security": "strong", "device": "fast", "advisor": "fast", "researcher": "fast", "challenger": "strong", "ui_reviewer": "fast", "web": "fast"},
 }
 HARNESS_MODELS = {
     "claude": {"frontier": "fable", "strong": "opus", "fast": "sonnet"},
@@ -5838,6 +5849,8 @@ def model_plan(root, harness_override=None):
         problems.append('"models" must be an object like {"builder": "opus"}')
         over = {}
     for role, m in over.items():
+        if role in DEPRECATED_MODEL_ROLES:
+            continue
         ms = str(m).strip()
         ml = ms.lower()
         if role not in plan:
@@ -5973,8 +5986,8 @@ VERIFY_ROW = re.compile(r"^\s*-\s*(?:F|#)?(\d+)\s+(CONFIRMED|REJECTED)\b", re.M)
 
 
 def review_stats(root):
-    """How noisy are the reviewers? A verifier re-checks every Important finding (`.verify.md`): REJECTED = noise.
-    CONTEST lines in builders' notes are findings the builder disputed."""
+    """How noisy are the reviewers? Counts contested findings (`CONTEST:` in builders' notes), leader-waived false-alarm
+    rounds (`WAIVED` in `.tasks/reviews.log`), and any historical `.verify.md` records."""
     kinds = {}
     for vf in task_files(root, "*.verify.md"):
         text = read(vf)
@@ -5984,6 +5997,8 @@ def review_stats(root):
         for _, verdict in VERIFY_ROW.findall(text):
             k["confirmed" if verdict == "CONFIRMED" else "rejected"] += 1
     contested = sum(len(re.findall(r"(?m)^\s*-?\s*CONTEST:", read(p))) for p in task_files(root, "*.notes.md"))
+    waived = sum(1 for r in _review_rows(root) if r[2] == "WAIVED")
+    wtxt = f" waived={waived}" if waived else ""
     lines, tc, tr = ["| Reviewer | Verified files | Confirmed | Rejected (noise) | Noise |", "|---|---|---|---|---|"], 0, 0
     for name, k in sorted(kinds.items()):
         n = k["confirmed"] + k["rejected"]
@@ -5991,10 +6006,10 @@ def review_stats(root):
         lines.append(f"| {name} | {k['files']} | {k['confirmed']} | {k['rejected']} | {k['rejected'] * 100 // n if n else 0}% |")
     total = tc + tr
     if not total:
-        return f"REVIEW-STATS=EMPTY no verified findings yet (.tasks/**/*.verify.md); contested={contested}", 0
+        return f"REVIEW-STATS=EMPTY no verified findings yet (.tasks/**/*.verify.md); contested={contested}{wtxt}", 0
     noise = tr * 100 // total
     hint = (" Noise above 30%: tighten REVIEW.md (what counts as Important here) before the next feature." if noise > 30 else "")
-    return "\n".join(lines + ["", f"REVIEW-STATS=OK findings={total} confirmed={tc} rejected={tr} noise={noise}% contested={contested}.{hint}"]), 0
+    return "\n".join(lines + ["", f"REVIEW-STATS=OK findings={total} confirmed={tc} rejected={tr} noise={noise}% contested={contested}{wtxt}.{hint}"]), 0
 
 
 EVALS = "docs/review-evals.md"
@@ -7283,12 +7298,14 @@ def _review_rows(root, name=None):
 
 
 def review_rounds(root, name):
-    """How many review rounds of a task or feature asked for changes: CHANGES verdicts on record, the most of its review,
-    security review, and UI review (each round of one counts once: a verdict is recorded once per tree)."""
+    """How many unwaived review rounds of a task or feature asked for changes: CHANGES verdicts on record (minus any
+    leader `review-waive` of a false-alarm round), the most of its review, security review, and UI review."""
     n = {}
     for _, path, verdict, _, _ in _review_rows(root, name):
         if verdict == "CHANGES":
             n[path] = n.get(path, 0) + 1
+        elif verdict == "WAIVED" and n.get(path, 0) > 0:
+            n[path] -= 1
     return max(n.values(), default=0)
 
 
@@ -7344,9 +7361,12 @@ def review_note(root, path, verdict):
 
 
 def review_status(root, name):
-    """Does the last review of a task or feature still cover the code? VOID when files other than docs changed since.
-    Task reviews are scoped to the task's `Owns` (when known) and are also satisfied when the open feature's own
-    approved review of the same kind already covers the current tree."""
+    """Does an approved review of a task or feature cover the current code?
+    Returns `REVIEW=VALID` (rc=0) only when every recorded review is `APPROVE` (or `WAIVED`) on the current non-doc tree
+    (or covered by an approved feature review of the same kind). Unfixed `CHANGES` returns `REVIEW=CHANGES` (rc=1);
+    code edits after a review return `REVIEW=VOID` (rc=1)."""
+    if not NAME_OK.match(name or ""):
+        return "REVIEW=ERROR usage: review-status <ID|feature>", 2
     all_rows = {}
     for row in _review_rows(root):
         all_rows[row[1]] = row
@@ -7362,14 +7382,14 @@ def review_status(root, name):
     is_task = bool(ID_RE.fullmatch(name))
     owns = task_owns(root, name, from_spec=True) if is_task else []
     feat_name = state_feature(root)[0] if is_task else ""
-    lines, void = [], 0
+    lines, void, open_changes = [], 0, 0
     for path, (when, _, verdict, tree, _) in sorted(rows.items()):
         kind = path.rsplit(".", 2)[-2]  # review | sec | ui
         if is_task and feat_name and feat_name != name:
             frow = all_rows.get(f".tasks/{feat_name}.{kind}.md")
-            if frow and frow[2] == "APPROVE" and git(root, "cat-file", "-e", frow[3] + "^{tree}")[0] == 0:
+            if frow and frow[2] in ("APPROVE", "WAIVED") and git(root, "cat-file", "-e", frow[3] + "^{tree}")[0] == 0:
                 fchg = [x for x in git(root, "diff", "--name-only", frow[3], now)[1].splitlines()
-                        if x.strip() and not x.endswith(".md") and not x.startswith("docs/")]
+                        if x.strip() and not x.endswith(".md") and not x.startswith("docs/") and not x.startswith(".tasks/")]
                 if not fchg:
                     lines.append(f"VALID {path} ({verdict}, {when[:10]}; covered by .tasks/{feat_name}.{kind}.md tree={frow[3][:12]})")
                     continue
@@ -7379,7 +7399,7 @@ def review_status(root, name):
                          f"still covers the code. Review {name} again")
             continue
         changed = [x for x in git(root, "diff", "--name-only", tree, now)[1].splitlines()
-                   if x.strip() and not x.endswith(".md") and not x.startswith("docs/")
+                   if x.strip() and not x.endswith(".md") and not x.startswith("docs/") and not x.startswith(".tasks/")
                    and (not owns or _owns_match(x, owns))]
         if changed:
             void += 1
@@ -7387,9 +7407,179 @@ def review_status(root, name):
                     if capped else f"One re-check covers them: \"re-check {name} since={tree}\"")
             lines.append(f"VOID  {path} ({verdict}, {when[:10]}): {len(changed)} file(s) changed after it was reviewed: {', '.join(changed[:5])}"
                          f"{' ...' if len(changed) > 5 else ''}. {tail}")
+        elif verdict not in ("APPROVE", "WAIVED"):
+            open_changes += 1
+            tail = (f"Review cap reached ({rounds}/{cap}): escalate to the human (`decisions add` / `findings add`), or run "
+                    f"`python scripts/factory.py review-waive {name} --kind {kind} --why \"<reason>\"` if all findings are false alarms"
+                    if capped else
+                    f"Fix blocking findings and re-check (\"re-check {name} since={tree}\"), or run "
+                    f"`python scripts/factory.py review-waive {name} --kind {kind} --why \"<reason>\"` if all findings are false alarms")
+            lines.append(f"OPEN  {path} ({verdict}, {when[:10]}) tree={tree[:12]}: blocking findings are still open. {tail}")
         else:
             lines.append(f"VALID {path} ({verdict}, {when[:10]}) tree={tree[:12]}")
-    return "\n".join(lines + [f"REVIEW={'VOID' if void else 'VALID'} name={name} reviews={len(rows)}" + (f" void={void}" if void else "") + rtxt]), 1 if void else 0
+    state = "VOID" if void else ("CHANGES" if open_changes else "VALID")
+    counts = (f" void={void}" if void else "") + (f" open={open_changes}" if open_changes else "")
+    return "\n".join(lines + [f"REVIEW={state} name={name} reviews={len(rows)}{counts}{rtxt}"]), (0 if state == "VALID" else 1)
+
+
+def review_waive(root, args):
+    """Leader-only waiver of an open false-alarm `CHANGES` review on the current tree, with a logged code rationale."""
+    kind_opt = opt(args, "--kind")
+    why_raw = opt(args, "--why")
+    pos, i = [], 0
+    while i < len(args):
+        if args[i] in ("--kind", "--why") and i + 1 < len(args):
+            i += 2
+            continue
+        if not args[i].startswith("--"):
+            pos.append(args[i])
+        i += 1
+    name = pos[0] if len(pos) == 1 else ""
+    if not NAME_OK.match(name):
+        return 'REVIEW=ERROR usage: review-waive <ID|feature> [--kind review|sec|ui] --why "<reason>"', 2
+    if kind_opt is not None and kind_opt not in ("review", "sec", "ui"):
+        return "REVIEW=ERROR --kind must be review, sec, or ui", 2
+    why = re.sub(r"\s+", " ", (why_raw or "")).strip()
+    if len(why) < 10:
+        return 'REVIEW=ERROR review-waive requires --why "<code rationale (>=10 chars)>"', 2
+    now = current_tree(root)
+    if not now:
+        return "REVIEW=ERROR git tree cannot be read right now", 1
+    rows = {}
+    for row in _review_rows(root, name):
+        rows[row[1]] = row
+    if kind_opt:
+        target_path = f".tasks/{name}.{kind_opt}.md"
+        if target_path not in rows:
+            return f"REVIEW=ERROR no review on record for {target_path}", 1
+        if rows[target_path][2] != "CHANGES":
+            return f"REVIEW=ERROR {target_path} is already {rows[target_path][2]} (nothing to waive)", 1
+        chosen = (target_path, rows[target_path])
+    else:
+        open_rows = [(p, r) for p, r in sorted(rows.items()) if r[2] == "CHANGES"]
+        if not open_rows:
+            return f"REVIEW=ERROR no open CHANGES review on record for {name}", 1
+        if len(open_rows) > 1:
+            kinds = ", ".join(p.rsplit(".", 2)[-2] for p, _ in open_rows)
+            return f"REVIEW=ERROR {name} has multiple open CHANGES reviews ({kinds}); pass --kind <review|sec|ui> explicitly", 2
+        chosen = open_rows[0]
+    target_path, (_, _, _, tree, _) = chosen
+    kind = target_path.rsplit(".", 2)[-2]
+    fp = root / target_path
+    if not _no_symlink_under(root, fp) or not _no_symlink_under(root, root / REVIEW_LOG):
+        return "REVIEW=ERROR symlink under .tasks/ is refused", 3
+    if git(root, "cat-file", "-e", tree + "^{tree}")[0] != 0:
+        return f"REVIEW=ERROR {target_path}'s reviewed tree ({tree[:12]}) is no longer stored; run a fresh review instead of waiving", 1
+    is_task = bool(ID_RE.fullmatch(name))
+    owns = task_owns(root, name, from_spec=True) if is_task else []
+    changed = [x for x in git(root, "diff", "--name-only", tree, now)[1].splitlines()
+               if x.strip() and not x.endswith(".md") and not x.startswith("docs/") and not x.startswith(".tasks/")
+               and (not owns or _owns_match(x, owns))]
+    if changed:
+        return (f"REVIEW=ERROR {len(changed)} code file(s) changed since {target_path} was reviewed ({', '.join(changed[:5])}); "
+                f"run a re-check instead of waiving stale findings"), 1
+    stamp_ts = time.strftime("%Y-%m-%dT%H:%M:%S")
+    (root / ".tasks").mkdir(parents=True, exist_ok=True)
+    prev = read(fp).rstrip("\n") + "\n\n" if fp.is_file() else f"# {name} - {kind}\n\n"
+    write_lf(fp, prev + f"## Waived by leader ({stamp_ts[:16].replace('T', ' ')})\nVERDICT: APPROVE\n- Reason: {why}\n")
+    cur_feat = state_feature(root)[0]
+    suffix = f" feat={cur_feat}" if cur_feat else ""
+    with open(root / REVIEW_LOG, "a", encoding="utf-8", newline="\n") as h:
+        h.write(f"{stamp_ts} {target_path} WAIVED {now}{suffix}\n")
+    log_telemetry(root, "review", path=target_path, verdict="WAIVED", why=why[:160])
+    cap, rounds = cfg_int(root, "max_review_rounds", 2), review_rounds(root, name)
+    return f"REVIEW=WAIVED name={name} kind={kind} file={target_path} tree={now[:12]} rounds={rounds}/{cap or 'unlimited'}", 0
+
+
+CARRY_FILE = ".tasks/CARRY.md"
+CARRY_HEAD = "# Carry-forward queue (non-blocking review items to fold into the next task or a pre-ship sweep)\n"
+CARRY_ROW = re.compile(r"^- \[([ x~])\] (C\d+) \(([^)]+)\) (.+)$", re.M)
+
+
+def _parse_carry(text):
+    return [{"state": m.group(1), "id": m.group(2), "num": int(m.group(2)[1:]), "meta": m.group(3), "body": m.group(4),
+             "raw": m.group(0)} for m in CARRY_ROW.finditer(text or "")]
+
+
+def carry_cmd(root, args):
+    """Manage `.tasks/CARRY.md` ("fix in next task" queue): `list [--all] | add "<item>" [--from <ID>] | done <C#> [--in <ID>] | drop <C#> --why "<reason>"`."""
+    cp = root / CARRY_FILE
+    if not _no_symlink_under(root, cp):
+        return f"CARRY=ERROR {CARRY_FILE} is a symlink", 3
+    sub = args[0] if args and not args[0].startswith("--") else "list"
+    if sub == "list":
+        show_all = "--all" in args
+        rows = _parse_carry(read(cp)) if cp.is_file() else []
+        if not rows:
+            return "CARRY=EMPTY open=0 done=0 dropped=0", 0
+        n_open = sum(1 for r in rows if r["state"] == " ")
+        n_done = sum(1 for r in rows if r["state"] == "x")
+        n_drop = sum(1 for r in rows if r["state"] == "~")
+        shown = rows if show_all else [r for r in rows if r["state"] == " "]
+        out_lines = [r["raw"] for r in shown]
+        out_lines.append(f"CARRY=OK open={n_open} done={n_done} dropped={n_drop} file={CARRY_FILE}")
+        return "\n".join(out_lines), 0
+    if sub == "add":
+        src = opt(args, "--from", "")
+        pos, i = [], 1
+        while i < len(args):
+            if args[i] == "--from" and i + 1 < len(args):
+                i += 2
+                continue
+            pos.append(args[i])
+            i += 1
+        body = re.sub(r"\s+", " ", " ".join(pos)).strip()
+        if not body or body.startswith("--"):
+            return 'CARRY=ERROR usage: carry add "<file:line - what to tighten>" [--from <ID|feature>]', 2
+        if src and not NAME_OK.match(src):
+            return f"CARRY=ERROR invalid --from '{src}'", 2
+        text = read(cp) if cp.is_file() else CARRY_HEAD
+        rows = _parse_carry(text)
+        nxt = max([r["num"] for r in rows] or [0]) + 1
+        today = time.strftime("%Y-%m-%d")
+        meta = f"from {src}, {today}" if src else today
+        (root / ".tasks").mkdir(parents=True, exist_ok=True)
+        write_lf(cp, text.rstrip("\n") + f"\n- [ ] C{nxt} ({meta}) {body}\n")
+        n_open = sum(1 for r in rows if r["state"] == " ") + 1
+        return f"CARRY=ADDED id=C{nxt} open={n_open} file={CARRY_FILE}", 0
+    if sub == "done":
+        cid = (args[1] if len(args) > 1 else "").strip().upper()
+        in_ref = re.sub(r"\s+", " ", (opt(args, "--in") or "")).strip()
+        if not re.fullmatch(r"C\d+", cid):
+            return "CARRY=ERROR usage: carry done <C#> [--in <ID|sha>]", 2
+        if not cp.is_file():
+            return f"CARRY=ERROR {cid} not found (no {CARRY_FILE})", 1
+        text = read(cp)
+        rows = _parse_carry(text)
+        hit = next((r for r in rows if r["id"] == cid), None)
+        if not hit:
+            return f"CARRY=ERROR unknown carry item {cid}", 1
+        if hit["state"] != " ":
+            return f"CARRY=ERROR {cid} is already closed", 1
+        note = f"done in {in_ref}" if in_ref else f"done {time.strftime('%Y-%m-%d')}"
+        repl = f"- [x] {hit['id']} ({hit['meta']}) {hit['body']} -> {note}"
+        write_lf(cp, text.replace(hit["raw"], repl, 1))
+        n_open = sum(1 for r in rows if r["state"] == " ") - 1
+        return f"CARRY=DONE id={cid} open={n_open} file={CARRY_FILE}", 0
+    if sub == "drop":
+        cid = (args[1] if len(args) > 1 else "").strip().upper()
+        why = re.sub(r"\s+", " ", (opt(args, "--why") or "")).strip()
+        if not re.fullmatch(r"C\d+", cid) or len(why) < 3:
+            return 'CARRY=ERROR usage: carry drop <C#> --why "<reason>"', 2
+        if not cp.is_file():
+            return f"CARRY=ERROR {cid} not found (no {CARRY_FILE})", 1
+        text = read(cp)
+        rows = _parse_carry(text)
+        hit = next((r for r in rows if r["id"] == cid), None)
+        if not hit:
+            return f"CARRY=ERROR unknown carry item {cid}", 1
+        if hit["state"] != " ":
+            return f"CARRY=ERROR {cid} is already closed", 1
+        repl = f"- [~] {hit['id']} ({hit['meta']}) {hit['body']} -> dropped: {why}"
+        write_lf(cp, text.replace(hit["raw"], repl, 1))
+        n_open = sum(1 for r in rows if r["state"] == " ") - 1
+        return f"CARRY=DROPPED id={cid} open={n_open} file={CARRY_FILE}", 0
+    return 'CARRY=ERROR usage: carry [list [--all] | add "<file:line - fix>" [--from <ID>] | done <C#> [--in <ID>] | drop <C#> --why "<reason>"]', 2
 
 
 def leader_owns_block(root, cmd):
@@ -7481,11 +7671,17 @@ def review_block(root, cmd):
     msg, rc = review_status(root, name)
     if rc == 0:
         return None
+    has_open = "\nREVIEW=CHANGES " in ("\n" + msg)
     cap, rounds = cfg_int(root, "max_review_rounds", 2), review_rounds(root, name)
     if cap and rounds >= cap and review_forced_round(root, name) < rounds:
+        why_tail = "and blocking findings remain open" if has_open else "and code changed after the last review"
         return (f"REVIEW=CAP_REACHED name={name} rounds={rounds} cap={cap}: {rounds} review rounds asked for changes, "
-                f"and code changed after the last review. Do not run another re-check: escalate to the human (`decisions add` "
-                f"or `findings add`), or run `python scripts/factory.py review-pack {name} --force` only on their word.\n" + msg)
+                f"{why_tail}. Do not run another re-check: escalate to the human (`decisions add` "
+                f"or `findings add`), run `python scripts/factory.py review-waive {name} --why \"...\"` if all findings are false alarms, "
+                f"or run `python scripts/factory.py review-pack {name} --force` only on their word.\n" + msg)
+    if has_open:
+        return ("blocking review findings are still open on this code.\n" + msg
+                + "\nFix the blocking findings and run a re-check (or `review-waive` if all findings are false alarms), then repeat this command.")
     return ("the review on record no longer covers this code.\n" + msg
             + "\nRun that re-check (same reviewer, `recheck` model), then repeat this command.")
 
@@ -7508,12 +7704,22 @@ def second_opinion(root, name, base=None):
     prompt_file = root / ".tasks" / f"{name}.second-opinion.prompt.md"
     out_file = root / ".tasks" / f"{name}.second-opinion.md"
     diff_hint = f"git diff {base}...HEAD" if base else "git diff HEAD"
+    diff_args = [f"{base}...HEAD"] if base else ["HEAD"]
+    rc_d, diff_txt = git(root, "diff", "--no-color", *diff_args)
+    if rc_d == 0 and not diff_txt.strip() and base:
+        _, diff_txt = git(root, "diff", "--no-color", base)
+    diff_txt = diff_txt.strip()
+    diff_block = ""
+    if diff_txt:
+        limit = 40000
+        clipped = diff_txt[:limit] + (f"\n... (diff truncated at {limit} chars; run `{diff_hint}` for the rest)" if len(diff_txt) > limit else "")
+        diff_block = f"\n## Unified diff (`{diff_hint}`)\n```diff\n{clipped}\n```\n"
     prompt_body = (
         f"You are an independent second-model code reviewer auditing `{name}`.\n"
         f"Do not assume the implementation is correct. Check for bugs, security flaws, race conditions, and missing edge cases.\n"
-        f"Inspect the diff with `{diff_hint}` and read the files listed in the review pack below.\n"
+        f"Inspect the review pack and unified diff below (and read referenced files or run `{diff_hint}` if your CLI has tools).\n"
         f"Report only concrete, verifiable findings (file:line, bug, impact, minimal fix), or say `VERDICT: APPROVE` if none.\n\n"
-        + read(pack)[:16000] + "\n"
+        + read(pack)[:16000] + "\n" + diff_block
     )
     write_lf(prompt_file, prompt_body)
     if out_file.is_file():
@@ -8270,7 +8476,7 @@ TASK_BIN_RE = re.compile(r"(?i)\.(?:apk|aab|ipa|zip|tar\.gz|tgz)$")            #
 def stale_task_files(root, days):
     """The bulky files in `.tasks/` nothing reads any more: gate logs, review packs, screenshots and recordings older than
     `days` that belong to no task or feature in progress, and builders' edit logs older than a day. The leader's records
-    (STATE.md, REALITY.md, DECISIONS.md, telemetry, reviews.log...), task files, notes, reviews and evidence packs are never listed."""
+    (STATE.md, REALITY.md, DECISIONS.md, CARRY.md, telemetry, reviews.log...), task files, notes, reviews and evidence packs are never listed."""
     td = root / ".tasks"
     if not td.is_dir() or td.is_symlink():
         return []
@@ -8584,9 +8790,9 @@ def main(argv):
     root = find_root(os.environ.get("FACTORY_ROOT") or os.getcwd())
     if cmd in ("doctor", "upgrade", "export", "report", "take", "review-pack", "findings", "skills", "trust", "backlog", "map",
                "evidence", "commit-protected", "review-stats", "review-eval", "cost-trend", "probe-approve", "invariants",
-               "review-status", "second-opinion", "verify", "checks", "dirs", "baseline", "branch", "denials", "telemetry",
-               "check-owns", "check-commit", "adapter", "log-session", "merge-full-cmd", "decisions", "kit-notes", "tidy",
-               "challenge-eval", "architecture", "versions", "memory") and not root:
+               "review-status", "review-waive", "carry", "second-opinion", "verify", "checks", "dirs", "baseline", "branch",
+               "denials", "telemetry", "check-owns", "check-commit", "adapter", "log-session", "merge-full-cmd", "decisions",
+               "kit-notes", "tidy", "challenge-eval", "architecture", "versions", "memory") and not root:
         print(f"{cmd.upper()}=ERROR not in a factory repo (no .factory.json here or above)")
         return 3
     if cmd == "doctor":
@@ -8619,8 +8825,12 @@ def main(argv):
         msg, rc = cost_trend(root)
     elif cmd == "invariants":
         msg, rc = invariants_cmd(root, argv)
-    elif cmd == "review-status" and len(argv) > 1:
-        msg, rc = review_status(root, argv[1])
+    elif cmd == "review-status":
+        msg, rc = review_status(root, argv[1] if len(argv) > 1 else "")
+    elif cmd == "review-waive":
+        msg, rc = review_waive(root, argv[1:])
+    elif cmd == "carry":
+        msg, rc = carry_cmd(root, argv[1:])
     elif cmd == "second-opinion" and len(argv) > 1:
         msg, rc = second_opinion(root, argv[1], opt(argv, "--base"))
     elif cmd == "verify" and len(argv) > 1:

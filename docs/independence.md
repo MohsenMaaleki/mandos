@@ -94,7 +94,7 @@ advice comes back for review after twelve months, a quick fix after six.
 ## Kit notes
 
 When the kit itself gets in the way (a harmless command the guard refused, a gate error that wasn't the code's,
-a review finding the verifier threw out), the leader writes one line and carries on:
+a false-alarm review finding waived with `review-waive`), the leader writes one line and carries on:
 
 ```
 python scripts/factory.py kit-notes
@@ -122,7 +122,7 @@ Old objections, closed notes and replaced decisions pile up, and every spec read
 | Gate logs, review packs, screenshots and recordings in `.tasks/` older than 30 days (`"tidy_tasks_days"`), except those of the open feature, of a stacked (unmerged `feat/*`) feature, and the shots an open `.device.md`/`.web.md` result table cites | |
 
 What it removes from the docs stays in git history. `.tasks/` is not in git, so a file removed there is gone; the
-leader's records (`STATE.md`, `REALITY.md`, `DECISIONS.md`, the logs), task files, notes, reviews and evidence pages
+leader's records (`STATE.md`, `REALITY.md`, `DECISIONS.md`, `CARRY.md`, the logs), task files, notes, reviews and evidence pages
 are never touched. `tidy --apply` is optional: the leader runs it when you ask, or on `ship --milestone`, not at
 every ship. `doctor` shows when there is something to tidy.
 

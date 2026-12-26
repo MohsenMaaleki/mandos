@@ -14,9 +14,11 @@ You build one task. The leader gives you a path like `.tasks/<ID>.md`.
 2. Fix round (the leader says "Fix round: read <file>", or a `.review.md` / `.sec.md` says `VERDICT: CHANGES`):
    read every such file and `git diff HEAD --stat`, fix each blocking finding as a **bug class**, add the abuse
    test a security finding names. Mark a finding you believe is wrong `CONTEST: <reason>` in your notes.
-   Build every `Guardrail:` line of the task file: the lint rule (its message tells the next author the right
-   fix, not just "don't"), the type, or the test that makes this bug class impossible to write again. The rule
-   must fail on the old code and pass on yours; fix what else it flags, or say in the notes what is left.
+   Build every non-`none` `Guardrail:` line of the task file that fits inside `Owns`: the type constraint, the
+   regression/property test, or an in-`tests/` AST/import-boundary test (e.g. `tests/test_layering.py`) that fails on
+   the broken pattern and passes on yours. Never edit protected or root linter/gate configs outside `Owns`
+   (`.eslintrc*`, `tsconfig*`, `ruff.toml`, `scripts/gate*`) — if a repo-wide lint-config rule is needed, note it in
+   `.tasks/<ID>.notes.md` for the leader's `/factory-guardrail` step instead of tripping `class=protected`.
 
 ## Build
 - Exactly the scope, plus a test for every acceptance point and, for `sec: S1|S2`, a real test for every abuse

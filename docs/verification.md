@@ -88,14 +88,25 @@ up is a question the leader asks you first.
 ## A review counts for the code it read
 
 When a reviewer hands back its verdict, mandos binds it to the tree its review pack showed (so edits made while the
-reviewer read don't slip past). If code changes after that, the review no longer covers what lands, so:
+reviewer read don't slip past). If a review ends with `VERDICT: CHANGES` (`REVIEW=CHANGES`), or if code changes after an
+approved review (`REVIEW=VOID`), the review does not approve what lands, so:
 
-- the commit of that task is refused, and
+- the commit of that task is refused (`.githooks/commit-msg` in every harness, plus the Claude Code guard), and
 - `gh pr create` on that feature's branch is refused,
 
-until one re-check on the fix (`python scripts/factory.py review-status <ID or feature>` names it). Task reviews are
-scoped to that task's `Owns` paths (so unrelated later tasks don't void them) and are automatically covered once the
-feature's own approved review of the same kind covers the current tree. Changes to docs don't void a review.
+until the blocking findings are fixed and one re-check approves the fix (`python scripts/factory.py review-status <ID or feature>`
+names the open review or re-check), **or** — when the leader inspects the cited `file:line` and confirms every Important
+finding is a false alarm — the leader records a rationale with `python scripts/factory.py review-waive <ID or feature> [--kind review|sec|ui] --why "<code rationale>"`
+(which logs `VERDICT: APPROVE` in the review file and `WAIVED` on the current tree without burning a `max_review_rounds`
+slot; any later code edit voids it again). Task reviews are scoped to that task's `Owns` paths (so unrelated later tasks
+don't void them) and are automatically covered once the feature's own approved review of the same kind covers the current
+tree (so `ship` fix rounds only re-check `<feature>`, never already-committed task IDs). Changes to docs don't void a review.
+
+**Carry-forward queue ("fix in next task"):** Reviewers separate blocking defects (`## Findings (Important, blocking)`)
+from worthwhile non-blocking tightenings (`## Carry-forward`). When zero blocking defects exist, the reviewer returns
+`VERDICT: APPROVE`, the task commits immediately, and the leader queues follow-ups in `.tasks/CARRY.md` via
+`python scripts/factory.py carry add "<file:line - fix>" --from <ID>` (`carry done C<n> --in <next-ID>` once folded into
+the next task or a pre-ship sweep).
 
 **Review round cap:** `"max_review_rounds"` (default `2`, `0` = unlimited) caps CHANGES rounds per task or feature.
 Both `factory.py review-pack` and the guard hook on reviewer spawns refuse a third round with `REVIEW=CAP_REACHED`,
@@ -126,11 +137,13 @@ forcing escalation to the human (`decisions add` / `findings add`) unless explic
 - **Ship-only UI review (`ui-reviewer`):** When a spec has `## UI / UX` and screenshots exist (`.tasks/device/`,
   `.tasks/web/` or `.tasks/verify/<feature>/`), ship spawns one multimodal `ui-reviewer` (max 8 screenshots, bounded by `max_review_rounds`)
   to check visual/UX craft against `DESIGN.md` and `factory-ui`. Backend-only specs pay zero tokens.
-- **Cross-model second opinion (`"second_opinion_cmd"`):** Optional leader-only hook (`python scripts/factory.py
-  second-opinion <name> --base <sha>`) pipes `.tasks/<name>.pack.md` to another model CLI (e.g. Codex or Gemini).
-  `"second_opinion_scope"` (`"s1_s2"` default, `"t2_plus"`, or `"all"`) is the leader's policy for which features
-  get one: `doctor` checks the value and the ship step decides whether to call the command, which itself doesn't
-  filter by it. Like `verify`, it refuses to run while `trust` is not `TRUST=OK`.
+- **Cross-model second opinion (`"second_opinion_cmd"`):** Single-account fresh-context review is the default everywhere
+  (zero extra subscriptions required). When you also have another model CLI installed (e.g. Codex or Gemini), the optional
+  leader-only hook (`python scripts/factory.py second-opinion <name> [--base <sha>]`) bundles `.tasks/<name>.pack.md`
+  plus up to 40 KB of unified `git diff` into `$FACTORY_PROMPT` so both headless stdin CLIs and tool-using CLIs can audit
+  the exact diff immediately. `"second_opinion_scope"` (`"s1_s2"` default, `"t2_plus"`, or `"all"`) is the leader's policy
+  for which features get one: `doctor` checks the value and the ship step decides whether to call the command. Like `verify`,
+  it refuses to run while `trust` is not `TRUST=OK`.
 - **Guardrails (`/factory-guardrail`):** Turns any recurring mistake or review finding into a deterministic lint rule,
   type check, or bug-class test rather than adding prose that agents can ignore.
 - **Anti-rubber-stamping:** Reviewers include `## Unchecked / Blind spots`, builders log non-obvious choices as
@@ -165,9 +178,9 @@ each milestone. Two additions keep the score honest:
 
 - **Clean cases.** `python scripts/factory.py review-eval add-clean <base>..<head> "<why it has no bug>"` adds a
   change that has no bug. A reviewer that flags it is over-flagging. Keep one clean case for every two bug cases.
-- **The verify step is scored.** A real review's findings are checked by a second agent before anyone fixes them.
-  The evals run that step too, so `review-eval list` shows `dropped_by_verify`: real bugs the review found and the
-  verify step threw away.
+- **Optional `.verify.md` scoring.** If a secondary verification pass wrote `.tasks/eval-<E#>.verify.md`, `review-eval`
+  scores it too (`dropped_by_verify`: real bugs the review found that a second pass rejected). `factory.py review-stats`
+  also tracks `CONTEST:` lines in builder notes and `WAIVED` false-alarm rounds.
 
 ## Observe mode
 
