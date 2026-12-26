@@ -460,10 +460,11 @@ commit; the task that changes them proves the rule again (`Re-prove:` in its tas
 ### `.factory/checks.md` (protected; the human approves each line through `commit-protected`)
 ```
 - C1 | trigger: dangerouslySetInnerHTML | paths: \.tsx$ | check: the value passes through sanitize() first | source: PR 41; E3 | added: 2026-03-04
+- C2 | trigger: subprocess\.run | paths: \.py$ | check: timeout is set | source: PR 58 | added: 2026-12-26 | mode: observe
 ```
 A rule for reviewers that runs only when a line the diff adds matches `trigger` (and the file matches `paths`, or
-`*`). `factory.py review-pack` puts the triggered ones in the pack with the lines that matched, and the reviewer
-answers each. `factory.py checks add` needs two sightings of the mistake; `factory.py checks` shows how often each
+`*`). `factory.py review-pack` puts the triggered ones in the pack (alongside an automatic `## Untouched callers of changed symbols` blast-radius map) with the lines that matched, and the reviewer
+answers each enforced check. `factory.py checks add` needs two sightings for an enforced rule, or one sighting with `--observe` (shadow mode: logs hits and shows `[observe]` in the pack without blocking hand-back; `factory.py checks promote C<n>` promotes it to enforced). `factory.py checks` shows how often each
 one triggered and marks one that nothing triggered for 60 days `PRUNE?`. At most 20 lines.
 
 ### `.tasks/CARRY.md` (the leader's "fix in next task" queue; `factory.py carry`)
@@ -597,7 +598,7 @@ docs/invariants.md               (written in the repo) every rule "for any input
 ## 8. Setup (per repo)
 The steps in short; `kit/INSTALL.md` in the mandos repository has them in full, for a Claude Code session to follow.
 1. Create `.factory.json` (step 5), then `python "<mandos>/kit/scripts/factory.py" upgrade "<mandos>/kit" --apply` from the
-   repo root. It copies every file above, keeps a file of yours that differs (the kit's version goes to `<file>.new`)
+   repo root (or adopt incrementally: `--gate-only` / `--tier gate` installs the 16-file Level 1 Safety Net — `gate.sh`, `.githooks/`, `box.sh`, and CI — while `--core-only` / `--tier core` installs the 26-file harness-neutral core; promote later with `--tier core` or `--tier full`). It copies every selected file, keeps a file of yours that differs (the kit's version goes to `<file>.new`)
    and merges its settings into an existing `.claude/settings.json`. Without one, make it from
    `.claude/settings.factory.json`; paste `CLAUDE.factory.md` into `CLAUDE.md`.
 2. Edit `scripts/gate.cmd`, `scripts/gate.deps.cmd` and `scripts/gate.full.cmd` for the stack (§6; test runners
@@ -637,10 +638,10 @@ The steps in short; `kit/INSTALL.md` in the mandos repository has them in full, 
    deleted, the gate, the box, `verify` and `second-opinion` refuse to run; doctor and every session start say so.
 6d. Your machine: no `CLAUDE_CODE_EFFORT_LEVEL` in the environment (doctor fails on it; it overrides every agent's
    effort). Set your own level with `/effort` instead.
-7. `bash scripts/selftest.sh`: 1000+ checks (the box part runs only with Docker up; on macOS it needs GNU
+7. `bash scripts/selftest.sh`: 1500+ checks (the box part runs only with Docker up; on macOS it needs GNU
    sed and date first on PATH, `brew install gnu-sed coreutils`; the kit's other scripts don't). Rerun after any edit to these
-   files and after Claude Code updates. Then `python scripts/factory.py doctor` -> `DOCTOR=PASS` (WARN lines say
-   what is optional or worth fixing).
+   files and after Claude Code updates. Then `python scripts/factory.py doctor` -> `DOCTOR=PASS` (checks hooks — both negative stamp-write denial and positive benign agent `git status` — instruction-file path drift, third-party hooks/plugins outside repo trust, Docker, and gate speed; WARN lines say
+   what is optional or worth fixing). `python scripts/factory.py telemetry` breaks down gate failures into 4 root-cause buckets (`code`, `spec_scope`, `deps_security`, `env_harness`) alongside a two-number SDLC speed & stability summary.
 8. Start the emulator (or plug in the phone), then `bash scripts/adb.sh device` and `bash scripts/adb.sh ui` to check it works.
 9. Questions: install the `question-timeout` mod once per machine (INSTALL.md step 9) to get the click dialog
    with a time limit; without it the leader asks in plain text with a timer. `question_timeout_min` sets the wait

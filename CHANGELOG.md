@@ -2,6 +2,21 @@
 
 All notable changes to **mandos** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.3.1 (2026-12-26)
+
+- **Instruction-drift detection, paired hook smoke probes & third-party extension visibility (`factory.py doctor`):**
+  - **Instruction drift (`instruction_drift`):** Scans `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, and `REVIEW.md` for backticked repo-relative file and script references that no longer exist on disk (plus warns when an untracked `CLAUDE.local.md` overrides `CLAUDE.md` locally).
+  - **Paired negative + positive `hook.sh guard` probe:** Pairs the existing negative stamp-write probe with a positive subagent `git status` probe so a broken fail-closed guard (`onFailure=block`) that denies *every* agent call is caught immediately instead of passing a negative-only check.
+  - **Third-party hook & plugin visibility (`third_party_extensions`):** Warns when `.claude/settings*.json` wires non-kit hook commands, when unapproved custom repo skills exist under `.claude/skills/` or `.agents/skills/`, or when hook-bearing third-party global Claude plugins outside kit trust are active (reporting passive non-hook plugins as `OK`).
+- **Zero-dependency blast-radius caller map & spec size guard (`factory.py review-pack`, `factory.py lint`):**
+  - **`review-pack` untouched caller map (`_untouched_callers`):** Extracts modified function, class, type, and exported symbol definitions from non-test, non-doc diff hunks and runs one bounded `git grep` to emit `## Untouched callers of changed symbols (blast radius)` in `.tasks/<name>.pack.md`.
+  - **Spec size budget (`"spec_max_kb"`):** `factory.py lint` now warns (`SPEC=WARN`) when a spec exceeds `"spec_max_kb"` (default `40` KB; `0` disables) so oversized specs don't bloat builder context.
+- **Review check shadow mode (`--observe` / `promote`) & SDLC health telemetry (`factory.py checks`, `telemetry`, `cost-trend`):**
+  - **Shadow review checks:** `factory.py checks add "<trigger>" "<what to verify>" "<sighting 1>" [--paths <regex>] --observe` trials a candidate rule after 1 sighting (`| mode: observe` in `.factory/checks.md`), logging hits to `.tasks/checks.log` and showing `- C<n> [observe]` in `review-pack` without blocking reviewer hand-backs until promoted via `factory.py checks promote C<n>`.
+  - **4-bucket failure attribution & two-number SDLC health:** `factory.py telemetry` now groups gate failures into `code`, `spec_scope` (`owns`/`acceptance`/`invariant`), `deps_security` (`deps`/`suppression`/`escape`/`findings`), and `env_harness` (`env`/`trust`/`protected`/`budget`), includes `WAIVED` review counts, and prints a concise **SDLC health (speed & stability)** line (median task gate duration + commit interval vs task gate pass rate, review rework rate, and git `reverts`). `factory.py cost-trend` also adds `fix_per_task` and `reverts`.
+- **Progressive 3-level adoption (`--gate-only` & `--tier <gate|core|full>`):**
+  - Added `"gate"` layer to `kit.json` and `--gate-only` / `--tier <gate|crawl|safety-net|core|walk|full|run>` to `factory.py upgrade` (plus gate-tier awareness in `doctor`): teams can start with the 16-file **Level 1 Safety Net** (`gate.sh`, `.githooks/`, `box.sh`, CI), move up to **Level 2 Structured Delivery** (`--core-only`, 26 files), and adopt the **Level 3 Full Factory** (50 files) whenever ready.
+
 ## 0.3.0 (2026-12-26)
 
 - **Lean review loop — unfixed `CHANGES` enforcement, `review-waive`, `verifier` removal, and `strong` re-checks:**

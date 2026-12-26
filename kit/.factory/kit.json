@@ -1,6 +1,6 @@
 {
  "kit": "mandos",
- "version": "0.3.0",
+ "version": "0.3.1",
  "tested_with": "2.1.358",
  "editable": [
   "scripts/gate.cmd",
@@ -17,6 +17,24 @@
   "scripts/box/python.Dockerfile"
  ],
  "layers": {
+  "gate": [
+   ".githooks/.gitattributes",
+   ".githooks/commit-msg",
+   ".githooks/pre-commit",
+   ".githooks/pre-merge-commit",
+   ".github/workflows/factory-gate.yml",
+   "scripts/.gitattributes",
+   "scripts/box.sh",
+   "scripts/box/node.Dockerfile",
+   "scripts/box/python.Dockerfile",
+   "scripts/factory.py",
+   "scripts/gate.cmd",
+   "scripts/gate.deps.cmd",
+   "scripts/gate.full.cmd",
+   "scripts/gate.model.cmd",
+   "scripts/gate.sh",
+   "scripts/verify.cmd"
+  ],
   "core": [
    ".factory/leader.md",
    ".githooks/.gitattributes",
@@ -112,7 +130,7 @@
   "scripts/box/python.Dockerfile": "1102089726e2cdf6abf645c0db25511604894f43df3760e7181f556580345d17",
   "scripts/box.sh": "94f2fa338d913f80cc6454517b002e234daf136b16f536cfc97bb4f0e330bc85",
   "scripts/device.sh": "9d0db462ee98611b2a34b793be19756a0925a6d43c5fe84a6cfa72996aa3af51",
-  "scripts/factory.py": "fca4f27281cc1d0eda0878bff3e9ac9e5afb3cfbe6a9d5d013633d5c1aaa7d7c",
+  "scripts/factory.py": "52c3673811bbcdfa6732ec2546c3f784b1789d7f6afea034dc31d13787598ad3",
   "scripts/gate.cmd": "d7a4e33fde9c85eb2a20f81c37d94745ce74c9d1e816bc08639ae582b0ff41ed",
   "scripts/gate.deps.cmd": "ccb4c1df133580cd9fdc58a12e48031fbad3126415ad6af9b990ecbb6b3b1b20",
   "scripts/gate.full.cmd": "0e3639298de8f4420eb00209d4d66c593cbc1b1f150edbda0ec2df5a7b74dc6a",
@@ -120,7 +138,7 @@
   "scripts/gate.sh": "c85781198fc4da276844f8d5803094d07884a2cc708b1351928a605bfe902d68",
   "scripts/hook.sh": "1bd8d4ed0292c7c7955a9b46113de299449f2a99221ea69b93f25488d1436707",
   "scripts/launch-leader.sh": "3772b50f2cd6c3d1a0371ec1caae65fa7c5236ec7100763755f9b85ac2097fbf",
-  "scripts/selftest.sh": "2981895223b4aebdef58d204890852d1aa705dab0ed837ec6dc6965bd4eb78ab",
+  "scripts/selftest.sh": "b1f56719bfa3bd5b6700d2a49bac889464a34eb9c2909e2789212c9879ad2b19",
   "scripts/verify.cmd": "fadf4ee3006d9e1fe203925a076db82e603d48a77162796698f2299e21beb31b",
   "scripts/web.sh": "05a52bc9a2b5c0cc5c44a90855fa8dcca8fd3763168479131fa0168c1b9481ae"
  },

@@ -7,7 +7,7 @@
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-0.3.0-0B63CE?style=flat-square" alt="Version 0.3.0" />
+    <img src="https://img.shields.io/badge/version-0.3.1-0B63CE?style=flat-square" alt="Version 0.3.1" />
     <img src="https://img.shields.io/badge/agents-Claude%20%C2%B7%20Codex%20%C2%B7%20Gemini%20%C2%B7%20Cursor-1E293B?style=flat-square" alt="Agents: Claude, Codex, Gemini, Cursor" />
     <img src="https://img.shields.io/badge/box__mode-ship%20%C2%B7%20strict%20%C2%B7%20off-0F766E?style=flat-square" alt="Box modes: ship, strict, off" />
     <img src="https://img.shields.io/badge/license-MIT-334155?style=flat-square" alt="License: MIT" />
@@ -78,7 +78,7 @@ Mandos detects your stack, configures your gate commands and Docker mode (`"box_
 ```bash
 python scripts/factory.py upgrade "<path to mandos>/kit" --apply
 ```
-*(Add `--core-only` for non-Claude repos. Requirements: `git`, `bash`/Git Bash, Python 3.9+, `gitleaks`, `semgrep`, and Docker for `ship`/`strict` modes.)*
+*(Or adopt progressively with `--gate-only` -> `--core-only` -> full; see below. Requirements: `git`, `bash`/Git Bash, Python 3.9+, `gitleaks`, `semgrep`, and Docker for `ship`/`strict` modes.)*
 
 ---
 
@@ -112,12 +112,15 @@ Choose how much container isolation you want in `.factory.json` — no forced Do
 
 > **Windows tip:** For large `node_modules` / `pytest-xdist` repos on Windows, measure both modes with `python scripts/factory.py telemetry` — Docker's Linux volume (`"strict"`) frequently beats Windows host (`"ship"`) by ~2× because it avoids NTFS small-file overhead and Defender real-time scans while giving stronger isolation.
 
-### Works with any coding agent
+### Adopt incrementally & work with any coding agent
 
-| Layer | What you get | Works with |
-|---|---|---|
-| **Core** *(harness-neutral)* | `scripts/gate.sh`, `box.sh`, `web.sh`, `device.sh`, `factory.py`, `.githooks/`, `AGENTS.md` generator, `REVIEW.md`, CI workflow | **Claude Code, Codex, Gemini CLI, Cursor, or any agent** |
-| **Claude Code adapter** *(optional)* | 9 specialized subagents, `/factory-*` slash skills, fail-closed `PreToolUse` guard hooks, and optional UI mods (`question-timeout`, `next-step`) | **Claude Code** |
+Start with a lightweight commit/CI safety net or install the full multi-agent factory right away (`--tier gate | core | full`):
+
+| Level | Install / upgrade flag | What you get | Works with |
+|---|---|---|---|
+| **1. Safety Net** *(Crawl — 16 files)* | `--gate-only` (`--tier gate`) | Stamped `gate.sh`, `.githooks/`, `box.sh`, CI workflow, `doctor` & `trust` (pairs well with `"gate_observe_until"`) | **Any workflow or coding agent** |
+| **2. Structured Delivery** *(Walk — 26 files)* | `--core-only` (`--tier core`) | Adds `AGENTS.md` adapter, specs & `Owns:` scope checks, blast-radius `review-pack`, `carry`, `web.sh`, `device.sh` | **Claude Code, Codex, Gemini CLI, Cursor, or any agent** |
+| **3. Full Factory** *(Run — 50 files, default)* | *(default)* (`--tier full`) | Adds 9 Claude Code subagents, `/factory-*` slash skills, parallel worktrees, fail-closed `PreToolUse` guard hooks, and optional UI mods | **Claude Code** |
 
 > Non-Claude harnesses get the exact same gate, `Owns:` check, Docker modes, git hooks, CI wall, and `AGENTS.md` protocol — any slip is caught at the gate or commit rather than before the tool call. See [`docs/harnesses.md`](docs/harnesses.md).
 
@@ -137,9 +140,9 @@ go                          # Build tasks (in parallel worktrees), run gated che
 
 CLI health, bottleneck analysis, cleanup & client handover:
 ```bash
-python scripts/factory.py doctor          # Full health check (hooks, Docker, trust, gate speed)
+python scripts/factory.py doctor          # Health check (hooks, instruction drift, extensions, Docker, trust)
 python scripts/factory.py carry           # "Fix in next task" queue from non-blocking review items
-python scripts/factory.py telemetry       # Gate/box timings, hook friction & hotspots
+python scripts/factory.py telemetry       # Gate failure buckets, SDLC speed/stability & hook hotspots
 python scripts/factory.py tidy --apply    # Prune old logs, screenshots, APKs & closed notes
 python scripts/factory.py export <dir>    # Clean client handover with zero kit files or leaks
 ```
@@ -187,8 +190,8 @@ Override any role in `.factory.json` (e.g. `"models": {"builder": "strong"}`) an
 
 - **Planning & independence:** Architecture audits, version-checked specs, decision records (`docs/decisions.md`), an **advisor** that reads project memory and parks big tradeoffs, and a blind **challenger** that argues against hard-to-undo choices.
 - **Isolation & gates:** Stamped fast/full gates (`gate.sh`), proportional Docker `box_mode` (`ship`/`strict`/`off`), HMAC-checked fast install skip, read-only external data mounts (`read_only_dirs` + `dirs copy-in`), atomic locks, and base-branch-pinned CI.
-- **Verification & security:** Single-account fresh-context reviewers, `strong` re-checks, `.tasks/CARRY.md` ("fix in next task" queue), `review-waive` for logged false alarms, feature-scoped review round caps, optional diff-bundled cross-model `second-opinion`, `/factory-security`, `/factory-guardrail`, live API abuse probes, and reviewer evals.
-- **Inspiration:** Built on real-world practices from the Claude Code team's code review & verification guides, Anthropic's fresh-context review pattern, Lauren Tan (*All Code Is Slop*), Addy Osmani (anti-rubber-stamping), Cursor's `pstack`, Chainguard Harness, Expo EAS / `agent-device`, and `secskills-core`.
+- **Verification & security:** Single-account fresh-context reviewers, zero-dependency blast-radius caller maps in `review-pack`, `strong` re-checks, `.tasks/CARRY.md` ("fix in next task" queue), `review-waive` for logged false alarms, shadow-mode review rules (`checks add --observe` -> `checks promote`), feature-scoped review round caps, optional diff-bundled cross-model `second-opinion`, `/factory-security`, `/factory-guardrail`, live API abuse probes, and reviewer evals.
+- **Inspiration:** Built on real-world practices from the Claude Code team's code review & verification guides, Anthropic's AI-native SDLC & *Unhobbling agent harnesses* patterns, Lauren Tan (*All Code Is Slop*), Addy Osmani (anti-rubber-stamping), Cursor's `pstack`, Chainguard Harness, Expo EAS / `agent-device`, and `secskills-core`.
 
 </details>
 
@@ -213,11 +216,11 @@ Start with [`docs/guide.md`](docs/guide.md), or jump straight to a topic:
 
 ## Testing status & Roadmap
 
-- **Verified end-to-end:** **Claude Code** (daily use on Windows + Docker + web/mobile), **Antigravity / Gemini** (core install, Docker box, `--red`, adversarial gates, clean export), and **Linux CI** (Python 3.9 & 3.12 + Docker, **1,500+ self-tests passing**).
+- **Verified end-to-end:** **Claude Code** (daily use on Windows + Docker + web/mobile), **Antigravity / Gemini** (core install, Docker box, `--red`, adversarial gates, clean export), and **Linux CI** (Python 3.9 & 3.12 + Docker, **1,550+ self-tests passing**).
 - **Still to test live:** **Codex CLI**, **Cursor**, and **macOS** live Docker runs.
-- **Next on the roadmap:** Progressive 3-level adoption (*Safety Net → Structured Delivery → Full Factory*), package cooldown defaults, optional OS/microVM sandboxes alongside Docker, and deeper non-Claude adapters.
+- **Next on the roadmap:** Package cooldown defaults, optional OS/microVM sandboxes alongside Docker, and deeper non-Claude adapters.
 
 ---
 
-**Status:** `0.3.0` — used daily, actively evolving (see [CHANGELOG.md](CHANGELOG.md)).  
+**Status:** `0.3.1` — used daily, actively evolving (see [CHANGELOG.md](CHANGELOG.md)).  
 **License:** MIT — see [LICENSE](LICENSE).

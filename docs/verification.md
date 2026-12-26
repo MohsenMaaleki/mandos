@@ -108,6 +108,11 @@ from worthwhile non-blocking tightenings (`## Carry-forward`). When zero blockin
 `python scripts/factory.py carry add "<file:line - fix>" --from <ID>` (`carry done C<n> --in <next-ID>` once folded into
 the next task or a pre-ship sweep).
 
+**Blast-radius caller map in `review-pack`:** When generating `.tasks/<name>.pack.md`, `factory.py review-pack` extracts
+changed function, class, type, and exported symbol definitions from non-test, non-doc diff hunks and runs one bounded
+`git grep` to list `## Untouched callers of changed symbols (blast radius)`, giving fresh-context reviewers immediate
+visibility into untouched call sites that could break without adding AST or external graph dependencies.
+
 **Review round cap:** `"max_review_rounds"` (default `2`, `0` = unlimited) caps CHANGES rounds per task or feature.
 Both `factory.py review-pack` and the guard hook on reviewer spawns refuse a third round with `REVIEW=CAP_REACHED`,
 forcing escalation to the human (`decisions add` / `findings add`) unless explicitly unlocked with `review-pack --force`.
@@ -164,9 +169,12 @@ back.
 
 The list stays short on purpose:
 
-- **Two sightings.** `python scripts/factory.py checks add "<trigger>" "<what to verify>" "<sighting 1>" "<sighting 2>"`
-  refuses a rule seen once. A bug seen once becomes a test or a reviewer eval.
-- **Your approval.** The file is protected, so a new line is committed with `commit-protected` and its one
+- **Two sightings (or `--observe` shadow mode first).** `python scripts/factory.py checks add "<trigger>" "<what to verify>" "<sighting 1>" "<sighting 2>"`
+  refuses an enforced rule seen once. To trial a candidate rule after a single sighting without blocking reviewer hand-backs,
+  add `--observe`: `python scripts/factory.py checks add "<trigger>" "<what to verify>" "<sighting 1>" [--paths <regex>] --observe`.
+  Shadow checks log hits to `.tasks/checks.log` and appear as `- C<n> [observe] ...` in `review-pack`, but do not reject a review
+  that leaves them unanswered. Once a shadow rule proves useful, promote it with `python scripts/factory.py checks promote C<n>`.
+- **Your approval.** The file is protected, so a new or promoted line is committed with `commit-protected` and its one
   yes/no prompt.
 - **Pruning.** `python scripts/factory.py checks` shows how often each check triggered and marks one that nothing
   triggered for 60 days `PRUNE?`. The limit is 20 lines.
@@ -207,4 +215,6 @@ Until that day a commit the gate would block goes through, and the reason is log
 | `"max_review_rounds": 2` | Max `CHANGES` rounds per task/feature before `REVIEW=CAP_REACHED` (`0` = unlimited). |
 | `"verify_cmd": "<cmd>"` | Real-user E2E/smoke verification command run by `factory.py verify <feature>` (fallback: `scripts/verify.cmd`). |
 | `"second_opinion_cmd": "<cmd>"` | Optional cross-model review CLI run by `factory.py second-opinion <name>` (`"second_opinion_scope"`: `"s1_s2"` \| `"t2_plus"` \| `"all"`). |
+| `"spec_max_kb": 40` | `factory.py lint` warns (`SPEC=WARN`) when a spec exceeds this size in KB (`0` = disabled) so oversized specs don't bloat builder context. |
+| `"adoption_tier": "gate" \| "core" \| "full"` | Optional explicit adoption tier for `upgrade` and `doctor` (auto-detected when installed with `--gate-only` or `--core-only`). |
 | `"gate_observe_until": "YYYY-MM-DD"` | Observe mode until that day. |

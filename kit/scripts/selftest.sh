@@ -3098,6 +3098,124 @@ echo '{"no_box": "x", "second_opinion_cmd": "grep -q \"## Unified diff\" \"$FACT
 fa trust --accept >/dev/null
 o="$(fa second-opinion T01 | tail -1)"; case "$o" in SECOND_OPINION=OK*name=T01*) ok ;; *) bad "second-opinion should bundle unified diff in prompt: $o";; esac
 git checkout -q -- .factory.json src/a.ts; rm -f .tasks/T01.pack.md .tasks/T01.second-opinion*
+# 0.3.1 regressions: doctor instruction drift + paired hook probe + third-party extensions, review-pack blast-radius callers + spec_max_kb, checks --observe/promote + telemetry buckets/SDLC health, progressive --gate-only/--tier adoption
+PLUGW="$PLUG"; command -v cygpath >/dev/null 2>&1 && PLUGW="$(cygpath -m "$PLUG")"
+# 1. doctor: instruction-file stale path drift, untracked CLAUDE.local.md warning, paired hook smoke probe, third-party hook/plugin visibility
+printf 'Run `scripts/missing-lint.sh` and check `src/gone/auth.ts:12`.\n' > CLAUDE.md
+printf 'Local override.\n' > CLAUDE.local.md
+o="$(fa doctor | grep -E '^[A-Z]+ +instruction drift:')"
+case "$o" in WARN*"CLAUDE.local.md"*"scripts/missing-lint.sh"*"src/gone/auth.ts"*) ok ;; *) bad "doctor should warn on stale instruction paths + untracked CLAUDE.local.md: $o";; esac
+rm -f CLAUDE.local.md
+printf 'Run `scripts/gate.sh` before committing.\n' > CLAUDE.md
+o="$(fa doctor | grep -E '^[A-Z]+ +instruction drift:')"
+case "$o" in OK*"referenced repo paths exist"*) ok ;; *) bad "doctor instruction drift should be OK when paths exist: $o";; esac
+rm -f CLAUDE.md
+o="$(fa doctor | grep -E '^[A-Z]+ +hook script:')"
+case "$o" in OK*"denies a stamp write and allows benign agent git status"*) ok ;; *) bad "doctor paired hook probe should pass: $o";; esac
+cp scripts/hook.sh "$TA/hook.sh.bak"
+printf '#!/usr/bin/env bash\nprintf '\''{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"crash"}}\n'\''\n' > scripts/hook.sh
+chmod +x scripts/hook.sh
+o="$(fa doctor | grep -E '^[A-Z]+ +hook script:')"
+case "$o" in FAIL*"fail-closed crash"*) ok ;; *) bad "doctor paired hook probe must catch a crashed fail-closed guard: $o";; esac
+cp "$TA/hook.sh.bak" scripts/hook.sh; chmod +x scripts/hook.sh
+mkdir -p "$TA/cc_ext/plugins" "$TA/cc_ext/p_passive/.claude-plugin" "$TA/cc_ext/p_hooky/.claude-plugin" "$TA/cc_ext/p_hooky/hooks"
+echo '{"name":"passive-helper","version":"1.0.0"}' > "$TA/cc_ext/p_passive/.claude-plugin/plugin.json"
+echo '{"name":"hooky-ext","version":"1.0.0"}' > "$TA/cc_ext/p_hooky/.claude-plugin/plugin.json"
+echo '{}' > "$TA/cc_ext/p_hooky/hooks/hooks.json"
+CC_EXTW="$TA/cc_ext"; command -v cygpath >/dev/null 2>&1 && CC_EXTW="$(cygpath -m "$TA/cc_ext")"
+"$PYC" -I -B -c 'import json,sys; open(sys.argv[1],"w",encoding="utf-8").write(json.dumps({"plugins":{"passive-helper@mkt":[{"installPath":sys.argv[2]}]}}))' "$CC_EXTW/plugins/installed_plugins.json" "$CC_EXTW/p_passive"
+o="$(CLAUDE_CONFIG_DIR="$CC_EXTW" fa doctor | grep -E '^[A-Z]+ +extensions:')"
+case "$o" in OK*"passive global plugin(s): passive-helper"*) ok ;; *) bad "doctor should report passive global plugin as OK: $o";; esac
+"$PYC" -I -B -c 'import json,sys; open(sys.argv[1],"w",encoding="utf-8").write(json.dumps({"plugins":{"passive-helper@mkt":[{"installPath":sys.argv[2]}],"hooky-ext@mkt":[{"installPath":sys.argv[3]}]}}))' "$CC_EXTW/plugins/installed_plugins.json" "$CC_EXTW/p_passive" "$CC_EXTW/p_hooky"
+o="$(CLAUDE_CONFIG_DIR="$CC_EXTW" fa doctor | grep -E '^[A-Z]+ +extensions:')"
+case "$o" in WARN*"third-party global plugin(s) with hooks outside repo trust: hooky-ext"*) ok ;; *) bad "doctor should warn on hook-bearing global plugin: $o";; esac
+mkdir -p .claude
+echo '{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"echo custom-hook"}]}]}}' > .claude/settings.local.json
+o="$(CLAUDE_CONFIG_DIR="$CC_EXTW" fa doctor | grep -E '^[A-Z]+ +extensions:')"
+case "$o" in WARN*"non-kit hook in .claude/settings.local.json"*) ok ;; *) bad "doctor should warn on non-kit settings hook: $o";; esac
+rm -f .claude/settings.local.json
+# 2. review-pack untouched callers blast-radius map + spec_max_kb lint warning
+printf 'export function computeInvoiceTotal(x: number) { return x; }\n' > src/lib_calc.ts
+printf 'import { computeInvoiceTotal } from "./lib_calc";\nexport const total = computeInvoiceTotal(10);\n' > src/caller_page.ts
+git add src/lib_calc.ts src/caller_page.ts && git commit -qnm "chore: add calc and caller"
+printf 'export function computeInvoiceTotal(x: number, tax = 0) { return x + tax; }\n' > src/lib_calc.ts
+fa review-pack T01 >/dev/null
+grep -q '## Untouched callers of changed symbols (blast radius)' .tasks/T01.pack.md \
+  && grep -q '`computeInvoiceTotal` (changed in `src/lib_calc.ts`): `src/caller_page.ts:' .tasks/T01.pack.md \
+  && ok || bad "review-pack should list untouched caller of modified symbol: $(cat .tasks/T01.pack.md)"
+echo '{"no_box": "x", "spec_max_kb": 1}' > .factory.json
+"$PYC" -I -B -c '
+p = ".tasks/oversized-spec.md"
+head = "# Big\nStatus: approved\nBASE: 01234567\n## Goal\nG.\n## Acceptance\n- A1: ok -> `ok`\n## Design notes\nnone: simple\n## Task graph\n| ID | title | deps | tier | sec | owns | reality items |\n|---|---|---|---|---|---|---|\n| T01 | a | - | T1 | S0 | src/a.ts | - |\n## Open questions\n- [x] none\n"
+open(p, "w", encoding="utf-8").write(head + ("extra context line\n" * 100))
+'
+o="$(fa lint .tasks/oversized-spec.md)"
+case "$o" in "SPEC=WARN"*"WARN: spec is "*"limit 1 KB, \"spec_max_kb\""*) ok ;; *) bad "lint should warn when spec exceeds spec_max_kb: $o";; esac
+rm -f .tasks/oversized-spec.md; git checkout -q -- .factory.json
+# 3. checks --observe (1 sighting, non-blocking handback) + checks promote (enforces handback) + telemetry buckets/SDLC health + cost-trend
+rm -f .factory/checks.md .tasks/checks.log .tasks/T01.review.md .tasks/reviews.log
+o="$(fa checks add "computeInvoiceTotal" "verify tax rounding at call sites" "PR 99" --observe | tail -1)"
+case "$o" in "CHECKS=ADDED C1 mode=observe"*) ok ;; *) bad "checks add --observe should accept 1 sighting: $o";; esac
+o="$(fa checks)"
+case "$o" in *"- C1 [observe] hits=0"*"CHECKS=OK n=1 observe=1 prune=0"*) ok ;; *) bad "checks list with observe rule: $o";; esac
+fa review-pack T01 >/dev/null
+grep -q '^- C1 \[observe\] verify tax rounding' .tasks/T01.pack.md && ok || bad "review-pack should tag observe check with [observe]"
+printf '# T01 review\nVERDICT: APPROVE\n' > .tasks/T01.review.md
+allowed "$(AG 1 SubagentHandback '{"message":"VERDICT=APPROVE findings=0 file=.tasks/T01.review.md"}' reviewer)" "unanswered [observe] check must not block reviewer handback"
+o="$(fa checks promote C1 | tail -1)"
+case "$o" in "CHECKS=PROMOTED C1 mode=enforce"*) ok ;; *) bad "checks promote C1: $o";; esac
+rm -f .tasks/reviews.log
+fa review-pack T01 >/dev/null
+denied "$(AG 1 SubagentHandback '{"message":"VERDICT=APPROVE findings=0 file=.tasks/T01.review.md"}' reviewer)" "promoted check must block reviewer handback when unanswered"
+rm -f .factory/checks.md .tasks/checks.log .tasks/T01.review.md .tasks/T01.pack.md .tasks/reviews.log
+git checkout -q -- src/lib_calc.ts
+cat > .tasks/telemetry.jsonl <<'JSONL'
+{"ts":"2026-12-26T10:00:00Z","ev":"gate","task":"T01","mode":"task","verdict":"PASS","class":"ok","secs":30,"attempt":1}
+{"ts":"2026-12-26T10:05:00Z","ev":"gate","task":"T02","mode":"task","verdict":"FAIL","class":"code","secs":40,"attempt":1}
+{"ts":"2026-12-26T10:06:00Z","ev":"gate","task":"T02","mode":"task","verdict":"FAIL","class":"owns","secs":10,"attempt":2}
+{"ts":"2026-12-26T10:07:00Z","ev":"gate","task":"T02","mode":"task","verdict":"FAIL","class":"escape","secs":12,"attempt":3}
+{"ts":"2026-12-26T10:08:00Z","ev":"gate","task":"T02","mode":"task","verdict":"ERROR","class":"trust","secs":2,"attempt":0}
+{"ts":"2026-12-26T10:10:00Z","ev":"review","path":".tasks/T01.review.md","verdict":"WAIVED","why":"false alarm"}
+JSONL
+o="$(fa telemetry)"
+case "$o" in *"failure buckets: code=1, spec_scope=1, deps_security=1, env_harness=1"*"WAIVED=1"*"**SDLC health (speed & stability):** speed: median task gate"*reverts=*) ok ;; *) bad "telemetry should report 4 failure buckets, WAIVED, and SDLC health: $o";; esac
+rm -f .tasks/telemetry.jsonl
+cat > .tasks/demo.cost.md <<'COST'
+# Cost report: a
+Window: 2026-12-26 .. now · sessions: 1 · transcripts: s
+| Role | Agents | Requests | Output | Cache read | Cache write | Uncached in | Avg context | Wall min | Active min |
+|---|---|---|---|---|---|---|---|---|---|
+| builder | 2 | 10 | 4k | 0 | 0 | 10k | 10k | 6 | 6 |
+| Task | Builders | Fix rounds | Reviews | Device runs | Agent min | Output |
+|---|---|---|---|---|---|---|
+| T01 | 1 | 1 | 1 | 0 | 3 | 2k |
+| T02 | 1 | 0 | 1 | 0 | 3 | 2k |
+REPORT=OK sessions=1 agents=2 requests=10 leader_ctx_avg=10k agent_min=6
+COST
+o="$(fa cost-trend | tail -1)"
+case "$o" in "COST-TREND=OK features=1 fix_per_task=0.50 reverts="*) ok ;; *) bad "cost-trend should include fix_per_task and reverts: $o";; esac
+rm -f .tasks/demo.cost.md
+# 4. progressive 3-level adoption: --gate-only / --tier gate -> --tier core, plus doctor gate-tier support
+mkdir -p "$TA/gonly" && cd "$TA/gonly" && git init -q && git config user.email t@example.com && git config user.name t
+echo '{"box_mode": "off"}' > .factory.json
+o="$("$PYC" -I -B "$PLUGW/scripts/factory.py" upgrade "$PLUGW" --tier bogus 2>&1)"; rc=$?
+case "$rc|$o" in "2|UPGRADE=ERROR unknown --tier"*) ok ;; *) bad "upgrade unknown --tier should exit 2: $rc $o";; esac
+o="$("$PYC" -I -B "$PLUGW/scripts/factory.py" upgrade "$PLUGW" --gate-only --apply | grep '^UPGRADE=')"
+case "$o" in *"UPGRADE=DONE"*"add=16"*"layer=gate"*) [ -f scripts/gate.sh ] && [ -f .githooks/pre-commit ] && [ ! -d .claude ] && [ ! -f AGENTS.factory.md ] && ok || bad "gate-only laid down wrong files";; *) bad "upgrade --gate-only: $o";; esac
+o="$("$PYC" -I -B scripts/factory.py upgrade "$PLUGW" | grep '^UPGRADE=')"
+case "$o" in *"UPGRADE=PLAN"*"same=16"*"layer=gate"*) ok ;; *) bad "subsequent upgrade on gate-only repo should stay layer=gate: $o";; esac
+git config core.hooksPath .githooks
+mkdir -p .tasks && printf '*\n' > .tasks/.gitignore
+echo 'true' > scripts/gate.cmd && echo 'true' > scripts/gate.deps.cmd && echo 'true' > scripts/gate.full.cmd
+git add -A && FACTORY_UNLOCK=1 git commit -qnm "chore: init gate-only"
+"$PYC" -I -B scripts/factory.py trust --accept >/dev/null
+d="$("$PYC" -I -B scripts/factory.py doctor)"
+echo "$d" | grep -qE '^OK +adoption tier: gate' \
+  && echo "$d" | grep -qE '^OK +kit files:.*16 files \(gate\)' \
+  && echo "$d" | tail -1 | grep -q 'fail=0$' \
+  && ok || bad "doctor on gate-only repo should pass with 0 failures: $d"
+o="$("$PYC" -I -B scripts/factory.py upgrade "$PLUGW" --tier core --apply | grep '^UPGRADE=')"
+case "$o" in *"UPGRADE=DONE"*"add=10"*"layer=core"*) [ -f AGENTS.factory.md ] && [ ! -d .claude ] && ok || bad "--tier core did not add core files";; *) bad "upgrade --tier core from gate-only: $o";; esac
 cd "$T"; rm -rf "$TA"
 
 echo "selftest: $pass passed, $failn failed"

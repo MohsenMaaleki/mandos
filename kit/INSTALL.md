@@ -45,7 +45,7 @@ Choose `"box_mode"` to match the repo's threat model and speed budget:
 ```
 python "KIT/scripts/factory.py" upgrade "KIT" --apply
 ```
-*(For Codex, Gemini CLI, Cursor, or another non-Claude harness: set `"harness": "<name>"` in `.factory.json`, pass `--core-only` to skip `.claude/` files, and run `python scripts/factory.py adapter --write` to generate `AGENTS.md`. See `docs/harnesses.md` in the mandos repository, next to KIT: it is not copied here.)*
+*(Progressive adoption & other harnesses: pass `--gate-only` / `--tier gate` to install only the 16-file Level 1 Safety Net — `gate.sh`, `.githooks/`, `box.sh`, and CI, optionally paired with `"gate_observe_until"` — and later promote to `--core-only` or `--tier full`. For Codex, Gemini CLI, Cursor, or another non-Claude harness: set `"harness": "<name>"` in `.factory.json`, pass `--core-only` to skip `.claude/` files, and run `python scripts/factory.py adapter --write` to generate `AGENTS.md`. See `docs/harnesses.md` in the mandos repository, next to KIT: it is not copied here.)*
 It prints ADD/UPDATE/KEEP per file. KEEP means a file of the same name already exists here and differs: the kit's
 version is next to it as `<file>.new`. Merge each `.new` (keep the repo's customizations in `gate*.cmd`,
 `REVIEW.md`, `.worktreeinclude`, the workflow; for `Edit`-denied paths on an already-installed repo, write the merged
