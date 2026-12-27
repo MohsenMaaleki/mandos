@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="266" viewBox="0 0 840 266" role="img" aria-label="Mandos lean review loop: stamped diff and blast-radius caller pack go to a fresh-context reviewer, splitting into immediate APPROVE with CARRY.md queue, bounded 2-round CHANGES fix loop, or logged review-waive for false alarms">
+  <style>
+    .ui { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .track { fill: none; stroke: #CBD5E1; stroke-width: 2; stroke-linejoin: round; }
+    .flow-g { fill: none; stroke: #10B981; stroke-width: 2.6; stroke-dasharray: 8 12; animation: mv 1.3s linear infinite; }
+    .flow-b { fill: none; stroke: #0B63CE; stroke-width: 2.6; stroke-dasharray: 8 12; animation: mv 1.3s linear infinite; }
+    @keyframes mv { to { stroke-dashoffset: -20; } }
+  </style>
+
+  <rect x="1" y="1" width="838" height="264" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5" />
+
+  <!-- Connectors -->
+  <line x1="178" y1="133" x2="210" y2="133" class="track" />
+  <line x1="178" y1="133" x2="210" y2="133" class="flow-b" />
+  <line x1="382" y1="133" x2="414" y2="133" class="track" />
+  <line x1="382" y1="133" x2="414" y2="133" class="flow-b" />
+
+  <!-- 3 Outgoing Branches from Fresh Reviewer -->
+  <path d="M578 105 L604 105 L624 54 L644 54" class="track" />
+  <path d="M578 105 L604 105 L624 54 L644 54" class="flow-g" />
+  <line x1="578" y1="133" x2="644" y2="133" class="track" />
+  <path d="M578 161 L604 161 L624 212 L644 212" class="track" />
+
+  <!-- Box 1: Stamped Diff -->
+  <rect x="22" y="79" width="156" height="108" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5" />
+  <text x="100" y="105" text-anchor="middle" fill="#0F766E" font-size="11" font-weight="700" class="ui">1. STAMPED DIFF</text>
+  <text x="100" y="127" text-anchor="middle" fill="#0F172A" font-size="13.5" font-weight="700" class="ui">Gate Passed</text>
+  <text x="100" y="148" text-anchor="middle" fill="#64748B" font-size="11.5" class="mono">Owns: + --red</text>
+  <text x="100" y="167" text-anchor="middle" fill="#64748B" font-size="11.5" class="ui">Tests &amp; scanners green</text>
+
+  <!-- Box 2: Blast-Radius Pack -->
+  <rect x="210" y="71" width="172" height="124" rx="12" fill="#FFFFFF" stroke="#0B63CE" stroke-width="1.6" />
+  <text x="296" y="97" text-anchor="middle" fill="#0B63CE" font-size="11" font-weight="700" class="ui">2. REVIEW PACK</text>
+  <text x="296" y="119" text-anchor="middle" fill="#0F172A" font-size="13.5" font-weight="700" class="mono">review-pack</text>
+  <text x="296" y="141" text-anchor="middle" fill="#334155" font-size="11.5" class="ui">Tree SHA + unified diff</text>
+  <text x="296" y="159" text-anchor="middle" fill="#334155" font-size="11.5" class="ui">Untouched callers map</text>
+  <text x="296" y="177" text-anchor="middle" fill="#64748B" font-size="11" class="ui">Triggered checks.md</text>
+
+  <!-- Box 3: Fresh Reviewer -->
+  <rect x="414" y="71" width="164" height="124" rx="12" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.8" />
+  <text x="496" y="97" text-anchor="middle" fill="#7C3AED" font-size="11" font-weight="700" class="ui">3. FRESH CONTEXT</text>
+  <text x="496" y="119" text-anchor="middle" fill="#0F172A" font-size="13.5" font-weight="700" class="ui">Blind Reviewer</text>
+  <text x="496" y="141" text-anchor="middle" fill="#334155" font-size="11.5" class="ui">1 account by default</text>
+  <text x="496" y="159" text-anchor="middle" fill="#64748B" font-size="11.5" class="ui">(+ optional cross-model</text>
+  <text x="496" y="176" text-anchor="middle" fill="#64748B" font-size="11" class="mono">second-opinion)</text>
+
+  <!-- Outcome A: Fast Approve + Carry -->
+  <rect x="644" y="20" width="174" height="68" rx="10" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.5" />
+  <text x="731" y="42" text-anchor="middle" fill="#047857" font-size="12" font-weight="700" class="mono">VERDICT: APPROVE</text>
+  <text x="731" y="60" text-anchor="middle" fill="#065F46" font-size="11.5" class="ui">Commits now · nits queued</text>
+  <text x="731" y="76" text-anchor="middle" fill="#047857" font-size="11" font-weight="600" class="mono">in .tasks/CARRY.md</text>
+
+  <!-- Outcome B: Bounded Fix Round -->
+  <rect x="644" y="99" width="174" height="68" rx="10" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.5" />
+  <text x="731" y="121" text-anchor="middle" fill="#B45309" font-size="12" font-weight="700" class="mono">VERDICT: CHANGES</text>
+  <text x="731" y="139" text-anchor="middle" fill="#92400E" font-size="11.5" class="ui">Blocking bug only · fix +</text>
+  <text x="731" y="155" text-anchor="middle" fill="#B45309" font-size="11" font-weight="600" class="mono">strong re-check (cap 2)</text>
+
+  <!-- Outcome C: Logged False-Alarm Waiver -->
+  <rect x="644" y="178" width="174" height="68" rx="10" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.5" />
+  <text x="731" y="200" text-anchor="middle" fill="#334155" font-size="12" font-weight="700" class="mono">review-waive --why</text>
+  <text x="731" y="218" text-anchor="middle" fill="#475569" font-size="11.5" class="ui">False alarm proven in code</text>
+  <text x="731" y="234" text-anchor="middle" fill="#64748B" font-size="11" class="ui">Logged · 0 rounds burned</text>
+</svg>

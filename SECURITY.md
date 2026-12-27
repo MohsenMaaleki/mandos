@@ -21,5 +21,6 @@ up to 90 days before you publish details.
 ## What counts
 
 The walls are the signed gate stamp and the git hooks, the box, and CI; a way past one of those is a vulnerability.
-The Claude Code guard hook reads command text and is a filter, not a wall: a bypass is worth reporting and gets
-fixed, but the limits listed in [docs/guide.md](docs/guide.md) ("Known limits of this model") are known.
+The guard hooks (`scripts/hook.sh` in Claude Code and `.agents/hooks.json` in Antigravity `agy`) read command text and
+are fast-feedback filters, not walls: a bypass is worth reporting and gets fixed, but the limits listed in
+[docs/guide.md](docs/guide.md) ("Known limits of this model") are known.

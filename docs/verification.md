@@ -87,8 +87,13 @@ up is a question the leader asks you first.
 
 ## A review counts for the code it read
 
+![Mandos lean review loop](images/review-loop.svg)
+
 When a reviewer hands back its verdict, mandos binds it to the tree its review pack showed (so edits made while the
-reviewer read don't slip past). If a review ends with `VERDICT: CHANGES` (`REVIEW=CHANGES`), or if code changes after an
+reviewer read don't slip past). In Claude Code, the `SubagentHandback` hook records this automatically; in Antigravity (`agy`),
+Codex, Gemini CLI, or Cursor, run `python scripts/factory.py review-record .tasks/<ID|feature>.<review|sec|ui>.md` (and
+`review-status` / `.githooks/commit-msg` also auto-sync unrecorded `.tasks/<name>.{review,sec,ui}.md` files for the active
+feature as a fallback). If a review ends with `VERDICT: CHANGES` (`REVIEW=CHANGES`), or if code changes after an
 approved review (`REVIEW=VOID`), the review does not approve what lands, so:
 
 - the commit of that task is refused (`.githooks/commit-msg` in every harness, plus the Claude Code guard), and
@@ -113,9 +118,11 @@ changed function, class, type, and exported symbol definitions from non-test, no
 `git grep` to list `## Untouched callers of changed symbols (blast radius)`, giving fresh-context reviewers immediate
 visibility into untouched call sites that could break without adding AST or external graph dependencies.
 
-**Review round cap:** `"max_review_rounds"` (default `2`, `0` = unlimited) caps CHANGES rounds per task or feature.
-Both `factory.py review-pack` and the guard hook on reviewer spawns refuse a third round with `REVIEW=CAP_REACHED`,
-forcing escalation to the human (`decisions add` / `findings add`) unless explicitly unlocked with `review-pack --force`.
+**Review round cap:** `"max_review_rounds"` (default `2`, `0` = unlimited) caps `CHANGES` rounds per reviewer kind
+(`reviewer`, `security-reviewer`, and `ui-reviewer` track their initial budgets independently so two code-review rounds
+never block `ui-reviewer`'s first pass, while `re-check` respects any capped kind on that task). Both `factory.py review-pack`
+and the guard hook on reviewer spawns refuse a third round with `REVIEW=CAP_REACHED`, forcing escalation to the human
+(`decisions add` / `findings add`) unless explicitly unlocked with `review-pack --force`.
 
 ## One-way doors, real-user verify, UI review, and second opinion
 
@@ -143,8 +150,8 @@ forcing escalation to the human (`decisions add` / `findings add`) unless explic
   `.tasks/web/` or `.tasks/verify/<feature>/`), ship spawns one multimodal `ui-reviewer` (max 8 screenshots, bounded by `max_review_rounds`)
   to check visual/UX craft against `DESIGN.md` and `factory-ui`. Backend-only specs pay zero tokens.
 - **Cross-model second opinion (`"second_opinion_cmd"`):** Single-account fresh-context review is the default everywhere
-  (zero extra subscriptions required). When you also have another model CLI installed (e.g. Codex or Gemini), the optional
-  leader-only hook (`python scripts/factory.py second-opinion <name> [--base <sha>]`) bundles `.tasks/<name>.pack.md`
+  (zero extra subscriptions required). When you also have another model CLI installed (e.g. Antigravity `agy --disable-slash-commands -p < "$FACTORY_PROMPT"`,
+  Codex, or Gemini CLI), the optional leader-only hook (`python scripts/factory.py second-opinion <name> [--base <sha>]`) bundles `.tasks/<name>.pack.md`
   plus up to 40 KB of unified `git diff` into `$FACTORY_PROMPT` so both headless stdin CLIs and tool-using CLIs can audit
   the exact diff immediately. `"second_opinion_scope"` (`"s1_s2"` default, `"t2_plus"`, or `"all"`) is the leader's policy
   for which features get one: `doctor` checks the value and the ship step decides whether to call the command. Like `verify`,

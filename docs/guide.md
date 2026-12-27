@@ -12,7 +12,7 @@ guarantee in the most stable layer that can hold it.**
 | Guarantee | Stable layer | Claude Code hook (fast feedback) |
 |---|---|---|
 | Commits only land on a tree that passed the gate | `.githooks/pre-commit` re-runs the gate unless the tree is stamped | a commit that would skip the hooks is refused for everyone: `--no-verify`, `-n`, a hooks path or git config on the command, hooks that are not active |
-| The gate can't be made green by editing gate, hooks, settings, CI, scanner config or instruction files (`CLAUDE.md`, `AGENTS.md`...) | `gate.sh` refuses to stamp (`class=protected`); `Edit` deny rules in settings for the kit's own files; the guard hook for the rest | builders can't Edit/Write those paths |
+| The gate can't be made green by editing gate, hooks, settings, CI, scanner config or instruction files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.agents/`, `.gemini/`...) | `gate.sh` refuses to stamp (`class=protected`); `Edit` deny rules in settings for the kit's own files; the guard hook for the rest | builders can't Edit/Write those paths |
 | A builder's PASS is checked, not trusted | `.githooks/pre-commit` verifies the signed `.gate-pass` stamp for the exact `git write-tree` (re-running `gate.sh` automatically if the tree changed; in `"strict"` mode builders run inside the offline box so project code cannot read the signing key, while in `"ship"`/`"off"`/`"no_box"` the leader re-runs `gate.sh` if it edited anything after the builder), and `--full` + CI run the full suite | agent shell commands touching the stamp or its key are refused; hand-back checks the stamp |
 | Agents' file tools write inside the repo only | `blockWritesOutsideWorkingDirectories` (settings, every mode) | agent writes elsewhere are refused |
 | A hijacked or broken guard can't wave an agent through | the guard hook has `onFailure: block` and fails closed for agents | - |
@@ -30,7 +30,7 @@ guarantee in the most stable layer that can hold it.**
 | A design choice that is hard to undo is decided by a person, once, and remembered | `factory.py lint` fails an approved spec that carries a `[blocking]` design finding without an outcome; `docs/decisions.md` and `docs/architecture.md` are leader-owned | agent writes to them are refused |
 | A rule "for any input" is tested beyond its examples, by a test that can fail | `gate.sh` reads each test a spec names under `## Invariants` (`class=invariant`): generated inputs or a counted loop over every case, and a signed fail-first record (`gate.sh --red`, default for `S1`/`S2` + `Re-prove:`, opt-in for `S0` via `"invariant_red": true`) | - |
 | Irreversible product actions are guarded | `factory.py lint` fails `## One-way doors` entries lacking a guard + test and warns on `T0`/`S0`; reviewers block missing guards | - |
-| A review covers the code that lands and never loops forever | verdicts bind to `.pack.md` `Tree:`; `.githooks/commit-msg` blocks both unfixed `CHANGES` and `VOID` task commits across every harness (`review-waive --why` logs false-alarm waivers without burning a round); task reviews scope to `Owns` and are covered by matching approved feature reviews | commits and `gh pr create` (on the feature's branch) refuse open `CHANGES` and `VOID` reviews; `PreToolUse` on `Agent` enforces `"max_review_rounds"` (default 2) and leader task-commit `Owns` |
+| A review covers the code that lands and never loops forever | verdicts bind to `.pack.md` `Tree:` (via `SubagentHandback` in Claude Code, or `factory.py review-record` + automatic feature-scoped disk sync in `agy`/Codex/Gemini/Cursor); `.githooks/commit-msg` blocks both unfixed `CHANGES` and `VOID` task commits across every harness (`review-waive --why` logs false-alarm waivers without burning a round); task reviews scope to `Owns` and are covered by matching approved feature reviews | commits and `gh pr create` (on the feature's branch) refuse open `CHANGES` and `VOID` reviews; `PreToolUse` on `Agent` enforces per-kind `"max_review_rounds"` (default 2) and leader task-commit `Owns` |
 | Task edits stay within `Owns:` across every harness | `gate.sh` checks `factory.py check-owns <ID>` (`class=owns`, off with `"owns_check": false`) before stamping | builder hand-back hook also enforces `Owns:` |
 | Unmerged PR stacks and open reality checks don't pile up | `factory.py branch` / `launch-leader.sh` check `"max_stacked_prs"` (default 3) and `"max_open_reality"` (default 15) | - |
 | Leader protocol doesn't tax subagent context | `.factory/leader.md` is trust-locked and Edit-denied; `CLAUDE.factory.md` is 8 lines | `SessionStart` loads `.factory/leader.md` for the leader only |
@@ -43,7 +43,7 @@ guarantee in the most stable layer that can hold it.**
 | Review skills are the ones you vetted | `factory.py skills` compares installed checksums with `.factory/skills.json` | doctor WARNs on change |
 | A builder can't change what it is judged by | the task file, the check list, the spec and `REVIEW.md` are the leader's | agent writes to them are refused, by file tool and by shell |
 | A run doesn't end with money or a lock left behind | - | the leader's `Stop` hook sends it back once: open cloud device session, device lock with no feature open, autopilot without a `Stopped:` line |
-| The kit's own mods are the files it shipped | `kit.json` holds each mod's checksums | doctor WARNs when an installed mod differs |
+| The kit's own mods and portable skills are the files it shipped | `kit.json` holds checksums for every kit file, mod, and rendered `.agents/skills/factory-*/SKILL.md` (`portable_skills`) | doctor WARNs when an installed mod or custom skill differs |
 
 **Auto mode.** Since Claude Code 2.1.283 a session starts in auto mode: a classifier approves or refuses each call
 that no rule decides. The deny rules and the guard are checked before it, so it can only refuse more, never
@@ -303,8 +303,8 @@ through `.git/info/exclude`: they hold this machine's paths. `dirs` lists the st
 path, `dirs sync` rewrites the deny rules (a new worktree; launch-leader.sh runs it), and `dirs copy-in <name> <src> [<dest>] [--overwrite]`
 (human-gated `ask` rule) copies a plain file from the repo or temp dir into a mapped folder safely.
 - Reading: a session reads a folder only when it is a working directory. `scripts/launch-leader.sh` starts the leader
-  with `--add-dir` for each folder; by hand, `python scripts/factory.py dirs --launch`, and the same for an
-  unattended run (`python scripts/factory.py dirs --launch --settings .claude/unattended.json`). It works the same
+  with `--add-dir` for each folder; by hand, `python scripts/factory.py dirs --launch` (starts `claude`, or `agy` when `"harness": "agy"`; pass `--agy` to launch `agy` explicitly in a dual-harness repo), and the same for an
+  unattended Claude run (`python scripts/factory.py dirs --launch --settings .claude/unattended.json`). It works the same
   in bash, Git Bash, zsh and PowerShell, also for paths with spaces. An allow
   rule such as `Read(//d/models/**)` does not open a folder outside the working directories, and
   `additionalDirectories` in the repository's settings counts only after the folder is trusted.
@@ -315,7 +315,8 @@ path, `dirs sync` rewrites the deny rules (a new worktree; launch-leader.sh runs
   needs a folder skips with a reason when the variable is unset; a gate that ran without one prints
   `missing_dirs=<names>` on its GATE line. On CI no folder exists: those tests skip there.
 - `doctor`: FAIL for a mapped folder that is gone, a missing deny rule, or a local file git would commit; WARN for a
-  name with no path on this machine. `.claude/settings.local.json` is a trusted file: after `dirs set`, `trust ok`.
+  name with no path on this machine. The narrow `Edit(//...)` deny rules written by `dirs set` in `.claude/settings.local.json`
+  are exempted from the trust hash so mapping a folder does not trigger `TRUST=CHANGED` churn (broad or risky local rules still do).
 
 ### `.tasks/<ID>.md` (task file; the header line is parsed)
 ```
@@ -567,6 +568,8 @@ CLAUDE.factory.md                short 8-line shared block pasted into the repo'
 .claude/unattended.json          for a run nobody watches: `claude --settings .claude/unattended.json` (prompts become refusals)
 .claude/agents/                  implementer.md, reviewer.md, security-reviewer.md, ui-reviewer.md, device-tester.md, web-tester.md, advisor.md, researcher.md, challenger.md
 .claude/skills/                  factory-spec, factory-intake, factory-build, factory-fix, factory-guardrail, factory-ui, factory-auto, factory-architecture, factory-security
+.agents/skills/                  (generated by `adapter --write` or `--tier core`) portable factory-* skills for Antigravity (`agy`), Codex, and Cursor
+.agents/hooks.json               (optional, generated by `adapter agy --write --hooks`) Antigravity protojson PreToolUse + SessionStart hooks
 scripts/                         gate.sh, gate.cmd, gate.deps.cmd, gate.full.cmd, gate.model.cmd, verify.cmd,
                                  box.sh, device.sh, adb.sh, web.sh, launch-leader.sh, factory.py, hook.sh, selftest.sh
 scripts/box/                     node.Dockerfile, python.Dockerfile (pinned base images for the box)
@@ -574,8 +577,8 @@ scripts/box/                     node.Dockerfile, python.Dockerfile (pinned base
 .github/workflows/factory-gate.yml
 docs/specs/_TEMPLATE.md          spec template (with optional ## UI / UX and ## One-way doors sections)
 docs/DESIGN.template.md          optional UI design contract template (copy to DESIGN.md for UI repos)
-.factory/kit.json                kit version, checksum of every kit file and of the kit's mods, and the Claude Code
-                                 version the kit was last checked on (doctor, upgrade and export use it)
+.factory/kit.json                kit version, adoption layers (`gate`/`core`/`full`), checksums of every kit file,
+                                 portable `.agents/skills/`, and mods, plus the Claude Code version last checked on
 .claude/.gitignore               keeps settings.local.json and Claude Code's worktrees out of git
 .worktreeinclude                 local-only files Claude Code copies into a builder's worktree (task files, env files)
 REVIEW.md                        this repo's review rules (edit it; reviewers read it first)
@@ -600,7 +603,7 @@ The steps in short; `kit/INSTALL.md` in the mandos repository has them in full, 
 1. Create `.factory.json` (step 5), then `python "<mandos>/kit/scripts/factory.py" upgrade "<mandos>/kit" --apply` from the
    repo root (or adopt incrementally: `--gate-only` / `--tier gate` installs the 16-file Level 1 Safety Net — `gate.sh`, `.githooks/`, `box.sh`, and CI — while `--core-only` / `--tier core` installs the 26-file harness-neutral core; promote later with `--tier core` or `--tier full`). It copies every selected file, keeps a file of yours that differs (the kit's version goes to `<file>.new`)
    and merges its settings into an existing `.claude/settings.json`. Without one, make it from
-   `.claude/settings.factory.json`; paste `CLAUDE.factory.md` into `CLAUDE.md`.
+   `.claude/settings.factory.json`; paste `CLAUDE.factory.md` into `CLAUDE.md`. For Antigravity (`agy` CLI / IDE), Codex, Gemini CLI, Cursor, or side-by-side Claude Code + `agy` repos, also run `python scripts/factory.py adapter [agy|codex|gemini|cursor] --write [--hooks]` (`docs/harnesses.md`).
 2. Edit `scripts/gate.cmd`, `scripts/gate.deps.cmd` and `scripts/gate.full.cmd` for the stack (§6; test runners
    verbose), `REVIEW.md` for what "broken" means in this repo, and `.worktreeinclude` for any other untracked file
    the tests need.
@@ -638,7 +641,7 @@ The steps in short; `kit/INSTALL.md` in the mandos repository has them in full, 
    deleted, the gate, the box, `verify` and `second-opinion` refuse to run; doctor and every session start say so.
 6d. Your machine: no `CLAUDE_CODE_EFFORT_LEVEL` in the environment (doctor fails on it; it overrides every agent's
    effort). Set your own level with `/effort` instead.
-7. `bash scripts/selftest.sh`: 1500+ checks (the box part runs only with Docker up; on macOS it needs GNU
+7. `bash scripts/selftest.sh`: 1600+ checks (the box part runs only with Docker up; on macOS it needs GNU
    sed and date first on PATH, `brew install gnu-sed coreutils`; the kit's other scripts don't). Rerun after any edit to these
    files and after Claude Code updates. Then `python scripts/factory.py doctor` -> `DOCTOR=PASS` (checks hooks — both negative stamp-write denial and positive benign agent `git status` — instruction-file path drift, third-party hooks/plugins outside repo trust, Docker, and gate speed; WARN lines say
    what is optional or worth fixing). `python scripts/factory.py telemetry` breaks down gate failures into 4 root-cause buckets (`code`, `spec_scope`, `deps_security`, `env_harness`) alongside a two-number SDLC speed & stability summary.
@@ -656,7 +659,8 @@ The steps in short; `kit/INSTALL.md` in the mandos repository has them in full, 
 ## 9. Upgrading a repo to a new kit version
 1. `python scripts/factory.py upgrade <new kit folder>` prints the plan (ADD / UPDATE / KEEP / MERGE / GONE); add `--apply`.
    Unmodified editable files update in-place, `.claude/settings.json` merges automatically (keeping your custom rules
-   and dropping obsolete wildcards), and verbatim `CLAUDE.factory.md` blocks in `CLAUDE.md` update in-place.
+   and dropping obsolete wildcards), verbatim `CLAUDE.factory.md` / `AGENTS.factory.md` blocks in `CLAUDE.md` / `AGENTS.md`
+   update in-place, and portable `.agents/skills/factory-*/SKILL.md` files refresh automatically whenever present (or in `--tier core`).
 2. Merge any remaining `<file>.new` and delete it (for `Edit`-denied paths like `.github/workflows/*`, write the merged
    file under `.tasks/staged/<path>`).
 3. `bash scripts/selftest.sh` and `python scripts/factory.py doctor`, then stage everything and commit it with

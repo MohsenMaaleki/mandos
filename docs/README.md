@@ -4,11 +4,11 @@ Pages about one topic each. The full guide to how the kit works is [`docs/guide.
 
 | Page | What it covers |
 |---|---|
-| [Questions and the question timeout](questions.md) | How the leader asks you things, what happens when you don't answer, the `question-timeout` mod, and how to change the wait |
-| [Runs nobody watches](unattended.md) | The three ways a run can stop and wait for a person, auto mode, the start line for an unattended run, the leader's stop check, and what you find when you are back |
-| [The next-step buttons](next-step.md) | The `next-step` mod: buttons above the prompt box for the next step of a build, where they come from, and what a press does |
-| [Design review](design-review.md) | The architecture report, design notes in a spec, which findings stop a build, the decisions file, research from official docs, and the settings |
-| [A leader that disagrees](independence.md) | The topics the leader stays critical on, the challenger agent, what happens when you overrule it, quick fixes and their debt, kit notes, the tidy command, and how to test the challenger |
-| [Outside folders, read-only](outside-folders.md) | Data outside the repository that agents read and never write: the `.factory.json` names, each machine's paths, how a session gets read access, the deny rule that blocks writes, the box mount, and tests that skip without the data |
-| [Checks on the checks](verification.md) | Invariants and the tests behind them, the fail-first run, the invariants ledger, model checks, reviews tied to the code they read, review checks, reviewer evals, and observe mode |
-| [Cross-harness portability](harnesses.md) | Running mandos core with Codex, Gemini CLI, Cursor, or any generic harness: core vs. Claude adapter split, `AGENTS.md` generator, abstract model tiers, and pluggable session logs |
+| [Cross-harness portability & Antigravity (`agy`)](harnesses.md) | Running mandos with Antigravity (`agy` CLI / IDE), side-by-side dual-harness repos (Claude Code + `agy`), `.agents/hooks.json` protojson hooks, Codex, Gemini CLI, Cursor, 3-tier adoption, and abstract model tiers |
+| [Checks on the checks](verification.md) | Invariants and fail-first `--red`, the invariants ledger, TLA+ model checks, the lean review loop (`review-pack` blast-radius callers, `CARRY.md`, `review-waive`, `review-record`), shadow `--observe` checks, reviewer evals, and gate observe mode |
+| [Design review](design-review.md) | The architecture report (`/factory-architecture`), design notes in a spec, which findings stop a build, `docs/decisions.md`, research from official docs, and settings |
+| [A leader that disagrees](independence.md) | The topics the leader stays critical on, the blind challenger agent, what happens when you overrule it, quick fixes and their debt, kit notes, `tidy`, and testing the challenger |
+| [Questions and the question timeout](questions.md) | How the leader asks you things in one batch, what happens when you don't answer, the `question-timeout` mod, and how to change the wait |
+| [Runs nobody watches](unattended.md) | The three ways an overnight `/factory-auto` run can stop and wait for a person, auto mode, the unattended start line, the leader's stop check, and what you find when you are back |
+| [Outside folders, read-only](outside-folders.md) | Data outside the repository that agents read and never write: `.factory.json` names, machine-local paths, `dirs --launch [--agy]`, write-blocking deny rules, read-only box mounts, and `dirs copy-in` |
+| [The next-step buttons](next-step.md) | The optional `next-step` mod for Claude Code: prompt-filling buttons above the input box, `Freeze:` safety, where suggestions come from, and troubleshooting |

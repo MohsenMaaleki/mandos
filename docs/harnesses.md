@@ -12,6 +12,8 @@ Mandos splits into three progressive layers recorded in `.factory/kit.json` (`la
   (`settings.factory.json`, `unattended.json`, `agents/`, `skills/`, `.gitignore`), `CLAUDE.factory.md`,
   `scripts/hook.sh`, and `scripts/launch-leader.sh`.
 
+![One repo, any coding agent: side-by-side harnesses and 3 progressive adoption tiers](images/dual-harness.svg)
+
 ## Guarantees that hold in every harness
 
 | Guarantee | Where it lives |
@@ -37,7 +39,19 @@ Claude Code adds fast feedback and optional UI mods on top of the same core guar
 | `Stop` | Sends the leader back once when a cloud session, the device lock or an autopilot run was left open. |
 | `PermissionDenied` | Logs each call auto mode refused to `.tasks/denials.md`. |
 
-Without Claude Code hooks, the gate, git hooks, and CI still enforce every guarantee — and **Google Antigravity (`agy` CLI / IDE / App)** can also enable workspace `PreToolUse` + `SessionStart` protojson hooks in `.agents/hooks.json` via `adapter agy --write --hooks`.
+Without Claude Code hooks, the gate, git hooks, and CI still enforce every guarantee — and **Google Antigravity (`agy` CLI / IDE / App)** can also enable workspace protojson hooks in `.agents/hooks.json` via `adapter agy --write --hooks`:
+
+| Antigravity `.agents/hooks.json` event | What it does |
+|---|---|
+| `PreToolUse` | Translates camelCase `toolCall` payloads (`run_command`, `write_file`, `edit_file`, etc.) into the same Mandos guard check and emits strict protojson (`{"decision": "deny", "reason": "..."}` or `{}`). |
+| `SessionStart` | Injects `.factory/leader.md`, active feature/task state, open `.tasks/CARRY.md` count, and any `TRUST=CHANGED` warning via `{"injectSteps": [{"systemMessage": ...}]}`. |
+
+### Recording review verdicts outside Claude Code
+
+In Claude Code, `SubagentHandback` automatically records reviewer verdicts into `.tasks/reviews.log` bound to the current git tree. In `agy`, Codex, Gemini CLI, or Cursor:
+
+- Run `python scripts/factory.py review-record .tasks/<ID|feature>.<review|sec|ui>.md` right after a fresh reviewer writes its report (verifies `VERDICT: APPROVE|CHANGES` and any triggered `.factory/checks.md` items, then binds the verdict to the `.pack.md` or current tree).
+- As a safety net, `factory.py review-status`, `review-waive`, and `.githooks/commit-msg` also auto-sync unrecorded `.tasks/<name>.{review,sec,ui}.md` files from disk (scoped to the active feature in `.tasks/STATE.md`), so an unfixed `VERDICT: CHANGES` still blocks commits even if `review-record` was forgotten.
 
 ## Google Antigravity (`agy` CLI, IDE & App) — standalone or side-by-side with Claude Code
 

@@ -44,9 +44,9 @@ buttons. Without that line the phase decides:
 | `Phase: ship` | `/factory-build ship` | The tasks are built; the feature end is left. |
 | `Phase: done`, or no state file | `go`, `/factory-intake <a suggested spec>`, `/factory-spec` | No feature is open. `go` asks the leader to suggest the next one; a spec the leader already suggested goes to intake; `/factory-spec` writes a new spec. |
 
-`go` is offered only when it can start something. When the leader's pick waits for you, for example
-`Next feature: docs/specs/rooms.md (intake REFUSE: D2 parked)`, the row leaves out `go` and that spec's intake,
-because both would only be refused again.
+`go` is offered only when it can start something. When `.tasks/STATE.md` contains an active `Freeze:` line, or when the
+leader's pick waits for you (for example `Next feature: docs/specs/rooms.md (intake REFUSE: D2 parked)`), the row leaves
+out `go` (and that refused spec's intake) so a click doesn't start a new feature during a freeze or re-trigger a refusal.
 
 At most four buttons are shown. The row is hidden while a turn is running, because the next step isn't known
 until the leader stops. While the leader's own background work runs (a builder agent, a background command or
@@ -106,8 +106,14 @@ Once per machine, from the mandos folder or repository:
 claude plugin install next-step --marketplace <path to the mandos folder, or owner/repo>
 ```
 
-Then start a new session or run `/reload-plugins`. To remove it: `claude plugin uninstall next-step`.
-The mod was built and tested on Claude Code 2.1.330. Mods are an early-access feature of Claude Code, so an older
+Then start a new session or run `/reload-plugins`. To update an existing install after upgrading Mandos:
+
+```
+claude plugin marketplace update mandos
+claude plugin update next-step@mandos
+```
+
+To remove it: `claude plugin uninstall next-step`. The mod (`v0.1.2`) was built and tested on Claude Code 2.1.330+. Mods are an early-access feature of Claude Code, so an older
 version may not load it.
 
 ## When the row doesn't appear

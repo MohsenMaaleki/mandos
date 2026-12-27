@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="314" viewBox="0 0 840 314" role="img" aria-label="One repo, any coding agent: Claude Code, Antigravity agy CLI, Codex, Gemini CLI, and Cursor operating side-by-side atop Mandos's 3 progressive adoption tiers">
+  <style>
+    .ui { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .beam { fill: none; stroke: #94A3B8; stroke-width: 1.8; stroke-dasharray: 5 5; animation: drop 1.5s linear infinite; }
+    .t1 { animation: tier-a 9s infinite; animation-delay: 0s; }
+    .t2 { animation: tier-b 9s infinite; animation-delay: 3s; }
+    .t3 { animation: tier-c 9s infinite; animation-delay: 6s; }
+    @keyframes drop { to { stroke-dashoffset: -20; } }
+    @keyframes tier-a {
+      0%, 28% { stroke: #0F766E; stroke-width: 2.3; }
+      33%, 100% { stroke: #99F6E4; stroke-width: 1.4; }
+    }
+    @keyframes tier-b {
+      0%, 28% { stroke: #0B63CE; stroke-width: 2.3; }
+      33%, 100% { stroke: #BFDBFE; stroke-width: 1.4; }
+    }
+    @keyframes tier-c {
+      0%, 28% { stroke: #7C3AED; stroke-width: 2.3; }
+      33%, 100% { stroke: #DDD6FE; stroke-width: 1.4; }
+    }
+  </style>
+
+  <rect x="1" y="1" width="838" height="312" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5" />
+
+  <!-- Top Row: 3 Agent Harness Columns -->
+  <!-- Card 1: Claude Code -->
+  <rect x="24" y="20" width="250" height="96" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5" />
+  <rect x="38" y="32" width="86" height="20" rx="10" fill="#F5F3FF" stroke="#DDD6FE" />
+  <text x="81" y="46" text-anchor="middle" fill="#6D28D9" font-size="11" font-weight="700" class="ui">Claude Code</text>
+  <text x="260" y="46" text-anchor="end" fill="#64748B" font-size="11" class="mono">fable · opus · sonnet</text>
+  <text x="38" y="71" fill="#0F172A" font-size="12" font-weight="600" class="mono">CLAUDE.md · .claude/skills/</text>
+  <text x="38" y="90" fill="#64748B" font-size="11.5" class="ui">9 subagents · hook.sh · UI mods</text>
+
+  <!-- Card 2: Antigravity (agy CLI / IDE) -->
+  <rect x="295" y="20" width="250" height="96" rx="12" fill="#FFFFFF" stroke="#0B63CE" stroke-width="1.8" />
+  <rect x="309" y="32" width="118" height="20" rx="10" fill="#EFF6FF" stroke="#BFDBFE" />
+  <text x="368" y="46" text-anchor="middle" fill="#0B63CE" font-size="11" font-weight="700" class="ui">Antigravity (agy)</text>
+  <text x="531" y="46" text-anchor="end" fill="#64748B" font-size="11" class="mono">neon · carbon · hydrogen</text>
+  <text x="309" y="71" fill="#0F172A" font-size="12" font-weight="600" class="mono">AGENTS.md · .agents/skills/</text>
+  <text x="309" y="90" fill="#64748B" font-size="11.5" class="ui">.agents/hooks.json (protojson guard)</text>
+
+  <!-- Card 3: Codex / Gemini CLI / Cursor -->
+  <rect x="566" y="20" width="250" height="96" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5" />
+  <rect x="580" y="32" width="146" height="20" rx="10" fill="#ECFDF5" stroke="#A7F3D0" />
+  <text x="653" y="46" text-anchor="middle" fill="#047857" font-size="11" font-weight="700" class="ui">Codex · Gemini · Cursor</text>
+  <text x="802" y="46" text-anchor="end" fill="#64748B" font-size="11" class="mono">any model</text>
+  <text x="580" y="71" fill="#0F172A" font-size="12" font-weight="600" class="mono">AGENTS.md · .agents/skills/</text>
+  <text x="580" y="90" fill="#64748B" font-size="11.5" class="ui">review-record · log-session</text>
+
+  <!-- Side-by-Side Connector Pill -->
+  <line x1="274" y1="68" x2="295" y2="68" stroke="#0B63CE" stroke-width="2" />
+  <line x1="545" y1="68" x2="566" y2="68" stroke="#0B63CE" stroke-width="2" />
+
+  <!-- Animated Sync Beams Down into Progressive Tiers -->
+  <line x1="149" y1="116" x2="149" y2="146" class="beam" />
+  <line x1="420" y1="116" x2="420" y2="146" class="beam" />
+  <line x1="691" y1="116" x2="691" y2="146" class="beam" />
+
+  <rect x="292" y="122" width="256" height="20" rx="10" fill="#EFF6FF" stroke="#BFDBFE" />
+  <text x="420" y="136" text-anchor="middle" fill="#1D4ED8" font-size="11" font-weight="700" class="ui">Run solo or side-by-side in one repo</text>
+
+  <!-- Progressive 3-Tier Stack -->
+  <!-- Level 1: Gate -->
+  <rect x="24" y="150" width="792" height="44" rx="10" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1.5" class="t1" />
+  <rect x="36" y="160" width="154" height="24" rx="12" fill="#0F766E" />
+  <text x="113" y="176" text-anchor="middle" fill="#FFFFFF" font-size="11.5" font-weight="700" class="ui">1. Safety Net (16 files)</text>
+  <text x="204" y="176" fill="#0F172A" font-size="12" font-weight="600" class="mono">--gate-only</text>
+  <text x="296" y="176" fill="#334155" font-size="12" class="ui">Stamped gate.sh · .githooks/ · box.sh (ship/strict/off) · Base-pinned CI · doctor &amp; trust</text>
+
+  <!-- Level 2: Core -->
+  <rect x="24" y="202" width="792" height="44" rx="10" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.5" class="t2" />
+  <rect x="36" y="212" width="154" height="24" rx="12" fill="#0B63CE" />
+  <text x="113" y="228" text-anchor="middle" fill="#FFFFFF" font-size="11.5" font-weight="700" class="ui">2. Core Kit (26 files)</text>
+  <text x="204" y="228" fill="#0F172A" font-size="12" font-weight="600" class="mono">--core-only</text>
+  <text x="296" y="228" fill="#334155" font-size="12" class="ui">+ AGENTS.md &amp; .agents/skills/ · Specs &amp; Owns: · Blast-radius pack · CARRY.md · web/device</text>
+
+  <!-- Level 3: Full -->
+  <rect x="24" y="254" width="792" height="44" rx="10" fill="#FAF5FF" stroke="#DDD6FE" stroke-width="1.5" class="t3" />
+  <rect x="36" y="264" width="154" height="24" rx="12" fill="#7C3AED" />
+  <text x="113" y="280" text-anchor="middle" fill="#FFFFFF" font-size="11.5" font-weight="700" class="ui">3. Full Factory (50 files)</text>
+  <text x="204" y="280" fill="#0F172A" font-size="12" font-weight="600" class="mono">default</text>
+  <text x="296" y="280" fill="#334155" font-size="12" class="ui">+ Parallel git worktrees · Fail-closed PreToolUse · challenger / advisor / ui-reviewer (+ agy)</text>
+</svg>
