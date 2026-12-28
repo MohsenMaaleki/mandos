@@ -2,6 +2,13 @@
 
 All notable changes to **mandos** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.3.3 (2026-12-28)
+
+- **Antigravity (`agy` CLI / IDE / App) & Windows PowerShell guard refinements:**
+  - **PowerShell `$null` stream redirects (`plain_inside`, `leader_external_kit_block`):** Allowed `>$null`, `2>$null`, and `*>$null` in Antigravity (`agy`) and `PowerShell` hook calls on Windows (unless `null=` is reassigned on the command line), while keeping `$null` denied as an unexpanded variable redirect in POSIX `Bash`.
+  - **Per-conversation Antigravity `artifactDirectoryPath` allowlist (`agy_artifact_file`, `hook`):** Allowed `write_file`, `edit_file`, and shell output writes targeting the active Antigravity session's own `artifactDirectoryPath` (`~/.gemini/antigravity*/brain/<conversationId>/...`, including `scratch/` and `browser_sandbox/`), while blocking `.system_generated/` log tampering, cross-conversation writes, and spoofed `artifactDirectoryPath` paths outside Antigravity's brain/artifacts tree.
+  - **Dual-harness repo rule discovery (`AGENTS.factory.md`):** Updated the `AGENTS.md` template to explicitly point non-Claude harnesses at any repo-specific rules in `CLAUDE.md` when both files exist side-by-side.
+
 ## 0.3.2 (2026-12-26)
 
 - **First-class Google Antigravity (`agy` CLI / IDE / App) support & side-by-side dual-harness workflows:**

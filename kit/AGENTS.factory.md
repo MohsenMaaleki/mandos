@@ -4,7 +4,7 @@ This repository uses the **mandos** build kit. Core guarantees live in `scripts/
 `pre-merge-commit`, `commit-msg`), `scripts/box.sh`, `scripts/web.sh`, `scripts/device.sh`, `scripts/factory.py`, and CI
 (`.github/workflows/factory-gate.yml`) — they hold in every harness (Claude Code, Google Antigravity `agy` CLI / IDE / App, Codex, Gemini CLI, Cursor, or terminal).
 
-- **Roles & protocol:** Read `.factory/leader.md` when coordinating a feature (spec -> intake -> task build -> review -> ship).
+- **Roles & protocol:** Read `.factory/leader.md` (plus any repo-specific rules in `CLAUDE.md` when present) when coordinating a feature (spec -> intake -> task build -> review -> ship).
   Role briefs (builder, reviewer, security-reviewer, ui-reviewer, web-tester, device-tester, advisor, researcher, challenger)
   live in `.claude/agents/*.md` when installed, or follow the same fresh-context separation in your harness: never review
   your own code in the same session that wrote it.

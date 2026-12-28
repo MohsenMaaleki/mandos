@@ -1857,7 +1857,7 @@ def local_only(args, head="curl"):
                     return False
                 val = toks[i]
                 i += 1
-            if name in NET_SINK and val not in ("/dev/null", "-", "NUL"):
+            if name in NET_SINK and val.lower() not in ("/dev/null", "-", "nul", "$null"):
                 return False
             if name not in NET_SINK and val.startswith("@"):
                 return False  # @file reads a file into the request
@@ -2396,7 +2396,7 @@ SED_PRINT = re.compile(r"(?:\d+|\$)(?:,(?:\d+|\$|\+\d+))?p")
 def sed_prints(head, args):
     """True for `sed -n '<line>[,<line>]p' <file>...` and nothing more: it shows lines of the files it names, like head and
     tail, so it may read what they may read. sed_refusal still judges the whole line afterwards."""
-    a = [x.strip("'\"") for x in args if x not in ("2>/dev/null", "2>&1")]
+    a = [x.strip("'\"") for x in args if x.lower() not in ("2>/dev/null", "2>$null", "2>nul", "2>&1")]
     return (head == "sed" and len(a) >= 3 and a[0] == "-n" and bool(SED_PRINT.fullmatch(a[1]))
             and all(re.fullmatch(r"[\w.][\w./@+-]*", x) for x in a[2:]))
 
@@ -2996,7 +2996,7 @@ def thrash_check(root, agent_id, rel, tool, ti):
     return None
 
 
-def leader_external_kit_block(root, cmd):
+def leader_external_kit_block(root, cmd, allow_ps_null=False, extra_allow=None):
     """Keep a target-repo leader's shell writes inside this repository, so it can't change an external kit repository (or
     any other folder) behind the file guard's back: the same rule the guard holds for Edit/Write. Every place the command
     writes (a redirect, the files of a writing program, `find -delete`, `git -C`) must be plainly inside this repository, the
@@ -3007,7 +3007,7 @@ def leader_external_kit_block(root, cmd):
     if re.search(r"(?:^|[\s;&|(`])(?:python3?|py)\s+[^\n;&|]*factory\.py\s+manifest\b", cmd, re.I):
         return ("Never run `factory.py manifest` on an external kit folder from inside a target repository; "
                 "log a kit note (`python scripts/factory.py kit-notes add`) instead.")
-    what = shell_write_outside(root, cmd)
+    what = shell_write_outside(root, cmd, allow_ps_null=allow_ps_null, extra_allow=extra_allow)
     if what:
         return (f"This session's shell writes inside this repository or the temp dir only, with plain paths (this command has {what}). "
                 "Reading an outside folder, such as the kit, is fine in a command that writes nowhere else. Never edit an external kit "
@@ -3188,13 +3188,14 @@ def lw_commands(cmd, depth=0):
     return out
 
 
-def plain_inside(root, t, cwd_moved):
-    """True when the path word t plainly names a place this session may write: /dev/null, the temp dir, this repository
-    (relative, or absolute under it), or the memory folder the human opened. Never with a variable, `$(...)`, backtick, `~`,
-    `..` (or a glob that could match it), or a relative path after a `cd` the guard can't follow."""
+def plain_inside(root, t, cwd_moved, allow_ps_null=False, extra_allow=None):
+    """True when the path word t plainly names a place this session may write: /dev/null (plus PowerShell `$null` when
+    `allow_ps_null` is set), the temp dir, this repository (relative, or absolute under it), the memory folder the human
+    opened, or this session's validated Antigravity artifact dir. Never with a variable, `$(...)`, backtick, `~`, `..`
+    (or a glob that could match it), or a relative path after a `cd` the guard can't follow."""
     t = norm(t)
     low = t.lower()
-    if low in ("/dev/null", "nul", "/dev/stdout", "/dev/stderr"):
+    if low in ("/dev/null", "nul", "/dev/stdout", "/dev/stderr") or (allow_ps_null and low == "$null"):
         return True
     if not t or SUBST in t or re.search(r"\$[{(\w]|`", t) or t.startswith("~"):
         return False
@@ -3212,11 +3213,11 @@ def plain_inside(root, t, cwd_moved):
         a = norm(os.path.realpath(hp))
         tmp = norm(os.path.realpath(tempfile.gettempdir())).rstrip("/") + "/"
         cmp = (lambda x: x.lower()) if FOLD_CASE else (lambda x: x)
-        return own_tree(root, a) or cmp(a).startswith(cmp(tmp)) or leader_memory_file(root, a)
+        return own_tree(root, a) or cmp(a).startswith(cmp(tmp)) or leader_memory_file(root, a) or bool(extra_allow and extra_allow(a))
     return not cwd_moved and ":" not in t
 
 
-def shell_write_outside(root, cmd):
+def shell_write_outside(root, cmd, allow_ps_null=False, extra_allow=None):
     """The first write in cmd to a place plain_inside doesn't accept, as text for a refusal; None when there is none."""
     cmds = lw_commands(cmd)
     if cmds is None:
@@ -3229,7 +3230,7 @@ def shell_write_outside(root, cmd):
                 tgt = words[i + 1] if i + 1 < len(words) else ""
                 if tk.endswith("&") and re.fullmatch(r"\d+|-", tgt):
                     continue
-                if not plain_inside(root, tgt, moved):
+                if not plain_inside(root, tgt, moved, allow_ps_null=allow_ps_null, extra_allow=extra_allow):
                     return f"a redirect to `{tgt or '?'}`"
         args = [w for j, w in enumerate(words) if not (set(w) <= LW_OPS and w)
                 and not (j and ">" in words[j - 1] and set(words[j - 1]) <= LW_OPS)]
@@ -3250,7 +3251,7 @@ def shell_write_outside(root, cmd):
             return f"`xargs {prog}`, whose files come from its input"
         if prog in ("cd", "pushd", "popd"):
             dest = next((a for a in rest if not a.startswith("-") or a == "-"), "")
-            if prog != "cd" or not dest or dest == "-" or not plain_inside(root, dest, moved) or dest.startswith("/") or re.match(r"^[A-Za-z]:", dest):
+            if prog != "cd" or not dest or dest == "-" or not plain_inside(root, dest, moved, allow_ps_null=allow_ps_null, extra_allow=extra_allow) or dest.startswith("/") or re.match(r"^[A-Za-z]:", dest):
                 moved = True
             continue
         files = []
@@ -3268,9 +3269,54 @@ def shell_write_outside(root, cmd):
                 elif a.startswith(("--git-dir=", "--work-tree=")):
                     files.append(a.split("=", 1)[1])
         for f in files:
-            if not plain_inside(root, f, moved):
+            if not plain_inside(root, f, moved, allow_ps_null=allow_ps_null, extra_allow=extra_allow):
                 return f"`{prog}` on `{f}`"
     return None
+
+
+_AGY_ARTIFACT_DIR_RE = re.compile(
+    r"/(?:\.gemini/)?antigravity(?:-[a-z0-9]+)?/(?:brain(?:/([A-Za-z0-9][A-Za-z0-9._-]{2,}))?|artifacts(?:/([A-Za-z0-9][A-Za-z0-9._-]{2,}))?)$",
+    re.I,
+)
+
+
+def agy_artifact_file(inp, abs_path, root):
+    """True when abs_path (already realpath-normalized) is a plain file under this Antigravity session's own
+    `artifactDirectoryPath` (or `~/.gemini/antigravity*/brain/<conversationId>/`), never `.system_generated/` and never overlapping a repo."""
+    if not isinstance(inp, dict) or not abs_path:
+        return False
+    cid = str(inp.get("conversationId") or "").strip()
+    if cid and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{2,}", cid):
+        return False
+    bases = []
+    ad_raw = str(inp.get("artifactDirectoryPath") or "").strip()
+    if ad_raw:
+        ad = norm(os.path.realpath(os.path.expanduser(norm(ad_raw)))).rstrip("/")
+        m = _AGY_ARTIFACT_DIR_RE.search(ad)
+        seg_id = (m.group(1) or m.group(2) or "") if m else ""
+        if m and (not cid or not seg_id or (seg_id.lower() == cid.lower() if FOLD_CASE else seg_id == cid)):
+            bases.append(ad)
+    elif cid:
+        ghome = norm(os.path.realpath(os.path.expanduser("~/.gemini"))).rstrip("/")
+        for prod in ("antigravity", "antigravity-cli", "antigravity-ide"):
+            bases.append(f"{ghome}/{prod}/brain/{cid}")
+    if not bases:
+        return False
+    root_real = norm(os.path.realpath(str(root))).rstrip("/")
+    cmp = (lambda x: x.lower()) if FOLD_CASE else (lambda x: x)
+    a_cmp = cmp(norm(abs_path))
+    for b in bases:
+        b_cmp = cmp(b)
+        if b_cmp == cmp(root_real) or b_cmp.startswith(cmp(root_real) + "/") or cmp(root_real).startswith(b_cmp + "/"):
+            continue
+        if not a_cmp.startswith(b_cmp + "/"):
+            continue
+        rest = norm(abs_path)[len(b) + 1:]
+        parts = [c for c in rest.split("/") if c]
+        if not parts or any(c in (".", "..") or ":" in c or c != c.rstrip(". ") or c.lower() == ".system_generated" for c in parts):
+            return False
+        return True
+    return False
 
 
 def leader_plan_file(abs_path):
@@ -3435,11 +3481,15 @@ def hook(name):
             elif rel.startswith("OUTSIDE:"):
                 tmp = norm(os.path.realpath(tempfile.gettempdir())).lower().rstrip("/") + "/"
                 plan_ok = (not agent and not bad_win_path and tool in ("Edit", "Write")
-                           and (leader_plan_file(rel[8:]) or leader_memory_file(root, rel[8:])))
+                           and (leader_plan_file(rel[8:]) or leader_memory_file(root, rel[8:])
+                                or (is_agy and agy_artifact_file(inp, rel[8:], root))))
                 if not (rel[8:].lower().startswith(tmp) or rel[8:].startswith("/tmp/") or plan_ok):
                     who = "Agents" if agent else "This session"
-                    where = "the temp dir" if agent else ("the temp dir, a Plan Mode file, this repository's Claude memory folder "
-                                                          "once the human approves `python scripts/factory.py memory --allow`")
+                    where = "the temp dir" if agent else (
+                        "the temp dir, this session's Antigravity artifact directory, a Plan Mode file, or this repository's Claude memory folder "
+                        "once the human approves `python scripts/factory.py memory --allow`" if is_agy else
+                        "the temp dir, a Plan Mode file, this repository's Claude memory folder "
+                        "once the human approves `python scripts/factory.py memory --allow`")
                     out = deny(f"{who} may write inside this repository (or {where}) only, not {rel[8:]} "
                                "(never edit an external kit repo or another project from here; log a kit note with `factory.py kit-notes add`).")
             elif agent and low.startswith(".tasks/") and not AGENT_FILE_RE.match(rel):
@@ -3472,7 +3522,11 @@ def hook(name):
                 reason = shell_check(root, cmd, eff_cwd)
                 out = deny(reason) if reason else None
             else:
-                reason = review_block(root, cmd) or leader_owns_block(root, cmd) or leader_external_kit_block(root, cmd)
+                ps_null_ok = bool((is_agy or tool == "PowerShell")
+                                  and not re.search(r"(?i)(?:^|[\s;&|(])(?:\$env:)?null\s*=", cmd))
+                agy_allow = (lambda a: agy_artifact_file(inp, a, root)) if is_agy else None
+                reason = (review_block(root, cmd) or leader_owns_block(root, cmd)
+                          or leader_external_kit_block(root, cmd, allow_ps_null=ps_null_ok, extra_allow=agy_allow))
                 out = deny(reason) if reason else None
                 if not out and re.search(r"(?:^|[\s;&|(`'\"/])git(?:\.exe)?\s[^;&|]*\bcommit\b", cmd):
                     clear_active_builder(root)

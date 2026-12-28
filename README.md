@@ -7,7 +7,7 @@
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-0.3.2-0B63CE?style=flat-square" alt="Version 0.3.2" />
+    <img src="https://img.shields.io/badge/version-0.3.3-0B63CE?style=flat-square" alt="Version 0.3.3" />
     <img src="https://img.shields.io/badge/agents-Claude%20%C2%B7%20agy%20%C2%B7%20Codex%20%C2%B7%20Gemini%20%C2%B7%20Cursor-1E293B?style=flat-square" alt="Agents: Claude, agy, Codex, Gemini, Cursor" />
     <img src="https://img.shields.io/badge/box__mode-ship%20%C2%B7%20strict%20%C2%B7%20off-0F766E?style=flat-square" alt="Box modes: ship, strict, off" />
     <img src="https://img.shields.io/badge/self--tests-1%2C600%2B%20passing-059669?style=flat-square" alt="1,600+ self-tests passing" />
@@ -246,5 +246,5 @@ Start with [`docs/guide.md`](docs/guide.md), or jump straight to a topic:
 
 ---
 
-**Status:** `0.3.2` — used daily, actively evolving · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md)  
+**Status:** `0.3.3` — used daily, actively evolving · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md)  
 **License:** MIT — see [LICENSE](LICENSE).

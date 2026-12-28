@@ -32,7 +32,7 @@
   <circle cx="22" cy="19" r="5.5" fill="#F87171" />
   <circle cx="40" cy="19" r="5.5" fill="#FBBF24" />
   <circle cx="58" cy="19" r="5.5" fill="#34D399" />
-  <text x="420" y="23" text-anchor="middle" fill="#475569" font-weight="600" class="ui">mandos v0.3.2 — ~/my-app (Claude Code · agy CLI · Codex · Gemini · Cursor)</text>
+  <text x="420" y="23" text-anchor="middle" fill="#475569" font-weight="600" class="ui">mandos v0.3.3 — ~/my-app (Claude Code · agy CLI · Codex · Gemini · Cursor)</text>
 
   <!-- Line 1 -->
   <g class="l1">

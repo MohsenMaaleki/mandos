@@ -3327,6 +3327,37 @@ assert s1 == "fix: utf-8 decoding failed", s1
 assert s2 == "feat(auth): add login", s2
 ' && ok || bad "commit_task and MSG_ID_STRIP must preserve utf-8 while stripping T03/FIX-01"
 git checkout -q -- src/a.ts; rm -f .tasks/reviews.log .tasks/T01.review.md
+# 0.3.3 regressions: Antigravity (agy) PowerShell $null redirects + per-conversation artifactDirectoryPath allowlist
+o="$(agy_hook guard "{\"hookEventName\":\"PreToolUse\",\"cwd\":\"$AW\",\"toolCall\":{\"id\":\"10\",\"name\":\"run_command\",\"args\":{\"CommandLine\":\"python -I -c \\\"print(1)\\\" 2>\$null; echo ok >\$null; echo all *>\$null\"}}}")"
+[ "$o" = "{}" ] && ok || bad "agy guard should allow PowerShell \$null redirects: $o"
+o="$(agy_hook guard "{\"hookEventName\":\"PreToolUse\",\"cwd\":\"$AW\",\"toolCall\":{\"id\":\"11\",\"name\":\"run_command\",\"args\":{\"CommandLine\":\"null=/etc/passwd; echo x > \$null\"}}}")"
+case "$o" in *'"decision": "deny"'*) ok ;; *) bad "agy guard must still deny reassigned null= variable redirect: $o";; esac
+denied "$(AG 0 Bash "$(gb 'echo x > $null')")" "POSIX Bash leader guard still denies \$null variable redirect"
+"$PYC" -I -B -c '
+import json, os, subprocess, sys
+from pathlib import Path
+sys.path.insert(0, "scripts"); import factory
+root = Path(".").resolve()
+home_fake = "C:/Users/testuser" if os.name == "nt" else "/home/testuser"
+cid = "414dea4f-c896-4a16-9cd8-9315046cf8c6"
+ad = f"{home_fake}/.gemini/antigravity-cli/brain/{cid}"
+inp = {"hookEventName": "PreToolUse", "cwd": str(root), "conversationId": cid, "artifactDirectoryPath": ad}
+assert factory.agy_artifact_file(inp, os.path.realpath(f"{ad}/implementation_plan.md"), root)
+assert factory.agy_artifact_file(inp, os.path.realpath(f"{ad}/scratch/probe.py"), root)
+assert factory.agy_artifact_file(inp, os.path.realpath(f"{ad}/browser_sandbox/uploads/shot.png"), root)
+assert not factory.agy_artifact_file(inp, os.path.realpath(f"{ad}/.system_generated/logs/transcript.jsonl"), root)
+assert not factory.agy_artifact_file(inp, os.path.realpath(f"{home_fake}/.gemini/antigravity-cli/brain/other-conv-9999/plan.md"), root)
+spoof = dict(inp, artifactDirectoryPath=f"{home_fake}/Desktop/OtherRepo")
+assert not factory.agy_artifact_file(spoof, os.path.realpath(f"{home_fake}/Desktop/OtherRepo/file.py"), root)
+def run_hk(payload):
+    r = subprocess.run([sys.executable, "-I", "-B", "scripts/factory.py", "hook", "guard"],
+                       input=json.dumps(payload).encode("utf-8"), capture_output=True, check=True)
+    return r.stdout.decode("utf-8")
+assert run_hk(dict(inp, toolCall={"id": "1", "name": "edit_file", "args": {"Path": f"{ad}/plan.md", "Target": "a", "Replacement": "b"}})) == "{}"
+assert run_hk(dict(inp, toolCall={"id": "2", "name": "write_file", "args": {"Path": f"{ad}/scratch/out.txt", "Content": "ok"}})) == "{}"
+assert "\"decision\": \"deny\"" in run_hk(dict(inp, toolCall={"id": "3", "name": "edit_file", "args": {"Path": f"{ad}/.system_generated/logs/transcript.jsonl", "Target": "a", "Replacement": "b"}}))
+assert "\"decision\": \"deny\"" in run_hk(dict(spoof, toolCall={"id": "4", "name": "edit_file", "args": {"Path": f"{home_fake}/Desktop/OtherRepo/file.py", "Target": "a", "Replacement": "b"}}))
+' && ok || bad "agy artifactDirectoryPath allowlist and .system_generated / spoof protections failed"
 cd "$T"; rm -rf "$TA"
 
 echo "selftest: $pass passed, $failn failed"
