@@ -2,6 +2,19 @@
 
 All notable changes to **mandos** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.3.4 (2026-12-28)
+
+- **Human-readable Docker names & live container visibility (`scripts/box.sh`, `scripts/gate.sh`, `scripts/factory.py`):**
+  - **Project-, task-, and step-named images, volumes, containers, and probe networks:** Replaced opaque hashes (`factory-box:node-<hash12>`, `factory-box-<hash12>-run-<pid>`) with readable names and Docker labels (`mandos.project`, `mandos.task`, `mandos.step`, `factory.root`): images tag as `mandos-box:<project>-<stack>-<hash8>`, fresh volumes use `mandos-<project>-work-<hash6>` / `mandos-<project>-cache-<hash6>`, probe networks/services use `mandos-<project>-probe-<pid>[-<svc>]`, and every container (`gate`, `full`, `red`, `install`, `audit`, `verify`, `probe`, `check`, `shell`, `run`) runs as `mandos-<project>[-<task>]-<step>-<pid>`.
+  - **Zero-reinstall legacy volume fallback & `box.sh status` / `ps`:** Existing checkouts that already have warm `factory-work-<hash12>` / `factory-cache-<hash12>` volumes keep using them automatically (and migrate cleanly on `box.sh rm && box.sh install`). `box.sh status [--all]` and `box.sh ps` now display the project path, volumes, image, and active Mandos containers.
+- **Declarative authenticated & multi-route web checks (`scripts/web.sh`, `scripts/factory.py`, `.claude/agents/web-tester.md`):**
+  - Added zero-`eval`, loopback-locked browser flags directly onto `web.sh shot` and `web.sh audit` (preserving strict host-code isolation with no custom agent scripts): `--login-url <loopback-url>`, `--fill "<selector>=<value>"` (supports CSS attribute brackets and 2-arg form), `--click "<selector>"`, `--press <Key>`, `--theme light|dark`, `--paths /a,/b,...` (batches up to 12 routes in one authenticated Chromium launch, writing `<slug>-<vp>.png`), and `--save-auth <id>` / `--auth <id>` (persists and reuses loopback-verified cookies + `localStorage` under `.tasks/web/.auth-<id>.json`, auto-pruned after 24h by `tidy`).
+  - Updated `web_args_local()` in `factory.py` (`PreToolUse` guard) to validate `--login-url`, `--paths`, and `--save-auth`/`--auth` strictly against loopback/traversal rules while permitting Playwright pseudo-selectors containing colons (e.g. `button:has-text('Sign in')`).
+- **Scoped telemetry, step breakdowns & review round hygiene (`scripts/factory.py`, `gate.sh`, `box.sh`, `web.sh`):**
+  - **Scoped queries & JSON export (`factory.py telemetry`):** Added `--feature <slug|active>` (or `--active`), `--last <Nd|Nh|Nm|Nw|N>` (duration or event count), and `--json` structured output, and auto-tagged `gate`, `box`, `hook`, `review`, `verify`, and `second_opinion` events with active feature, box step, harness (`claude` / `agy`), and guard rule slugs (`strict_box_host`, `outside_write`, `protected_file`, `auto_mode`, ...).
+  - **Recent-window hotspot scoping, box step breakdown & UI/verify metrics:** When unfiltered histories exceed 20 task gates, `telemetry` reports both all-time and `recent 20 avg` task gate speed and evaluates the `>60s` gate-speed hotspot on the recent 20 runs so already-fixed past bottlenecks clear automatically. Added Docker `box` time breakdown `by step:` (`gate`, `full`, `red`, `install`, `audit`, `verify`, `manual`), a **Verification & UI** summary (`web`, `verify`, `second-opinion`), and clean 130-char word-boundary hook refusal formatting.
+  - **`review_note()` legacy pre-`0.1.2` row isolation:** Fixed `review_note()` and `_review_rows()` so ancient untagged 4-column `.tasks/reviews.log` rows no longer inflate `"round"` counts once a repo has moved on to feature-tagged reviews.
+
 ## 0.3.3 (2026-12-28)
 
 - **Antigravity (`agy` CLI / IDE / App) & Windows PowerShell guard refinements:**

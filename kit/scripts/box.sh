@@ -19,7 +19,8 @@
 #                                          "probe_url", never one of "probe_prod_urls"; the script can reach that host only)
 #   bash scripts/box.sh check [<cmd>...]   Docker reachable, image present (built if not), each <cmd> found inside the box
 #   bash scripts/box.sh shell              interactive shell inside the box, on the last synced tree (debugging)
-#   bash scripts/box.sh status | rm | gc   this checkout's volumes: show, delete, delete the volumes of checkouts that no longer exist
+#   bash scripts/box.sh status [--all] | ps | rm | gc
+#                                          this checkout's image, volumes and running containers (ps / --all: across all checkouts)
 # In: the files git would stage (tracked + untracked, not ignored) plus "box_copy_in" paths -> /work, a volume per checkout
 # (node_modules / .venv persist there between runs). Out: stdout and stderr only (the gate's log), plus "box_copy_out" paths,
 # copied to .tasks/box-out/ after a run. Exit code = the command's. A BOX=ERROR or BOX=TIMEOUT line means the box itself failed.
@@ -194,8 +195,25 @@ ensure_docker() {
   DOCKER_VERIFIED=1
 }
 IMG_H="$(tr -d '\r' < "$DF" | sha256_hex)" && SLUG_H="$(printf '%s' "$ROOT" | sha256_hex)" || err "no SHA-256 tool (sha256sum, shasum or Python 3.9+)"
-IMG="factory-box:$NAME-${IMG_H:0:12}"; SLUG="${SLUG_H:0:12}"
-VW="factory-work-$SLUG"; VC="factory-cache-$SLUG"
+PROJ="$(basename "$ROOT" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+|-+$//g' | cut -c1-24 | sed -E 's/-+$//')"
+[ -n "$PROJ" ] || PROJ="repo"
+SLUG="${SLUG_H:0:12}"; SH6="${SLUG_H:0:6}"
+IMG="mandos-box:$PROJ-$NAME-${IMG_H:0:8}"
+VW_NEW="mandos-$PROJ-work-$SH6"; VC_NEW="mandos-$PROJ-cache-$SH6"
+VW_OLD="factory-work-$SLUG"; VC_OLD="factory-cache-$SLUG"
+VW="$VW_NEW"; VC="$VC_NEW"; VOLS_RESOLVED=0
+BTASK="$(printf '%s' "${BOX_TASK:-}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+|-+$//g' | cut -c1-20 | sed -E 's/-+$//')"
+BSTEP="$(printf '%s' "${BOX_STEP:-}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+|-+$//g' | cut -c1-16 | sed -E 's/-+$//')"
+BTASK_TEL="$(printf '%s' "${BOX_TASK:-}" | tr -cd 'A-Za-z0-9._-' | cut -c1-40)"
+box_cname() { printf 'mandos-%s%s-%s-%s' "$PROJ" "${BTASK:+-$BTASK}" "$1" "${2:-$$}"; }
+BOX_LABELS=(--label "factory.root=$ROOT" --label "mandos.project=$PROJ" --label "mandos.box=$NAME")
+[ -n "$BTASK_TEL" ] && BOX_LABELS+=(--label "mandos.task=$BTASK_TEL")
+resolve_vols() {  # keep existing factory-work/cache volumes warm when present; new checkouts (and after `box.sh rm`) get mandos-<proj>-*
+  [ "$VOLS_RESOLVED" = 1 ] && return 0
+  if ! docker volume inspect "$VW_NEW" >/dev/null 2>&1 && docker volume inspect "$VW_OLD" >/dev/null 2>&1; then VW="$VW_OLD"; fi
+  if ! docker volume inspect "$VC_NEW" >/dev/null 2>&1 && docker volume inspect "$VC_OLD" >/dev/null 2>&1; then VC="$VC_OLD"; fi
+  VOLS_RESOLVED=1
+}
 MEM="$(cfg box_memory)"; MEM="${MEM:-6g}"; CPUS="$(cfg box_cpus)"
 TMO="$(cfg box_timeout_min)"; case "$TMO" in ''|*[!0-9]*) TMO=20;; esac
 HARDEN=(--read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 2048 --memory "$MEM" --tmpfs /tmp:exec,mode=1777)
@@ -232,19 +250,21 @@ ensure_image() {
   ensure_docker
   inspect_img && return 0
   echo "box: building $IMG from $DF (once per Dockerfile change)" >&2
-  docker build -f "$DF" -t "$IMG" scripts/box >&2 || err "image build failed ($DF)"
+  docker build --label "mandos.project=$PROJ" --label "mandos.box=$NAME" --label "factory.root=$ROOT" -f "$DF" -t "$IMG" scripts/box >&2 || err "image build failed ($DF)"
   inspect_img || { UID_IN=1000; HOME_IN=/home/box; }
 }
 setup() {
   [ "${BOX_SETUP_DONE:-0}" = 1 ] && return 0
   ensure_image
+  resolve_vols
   if ! docker volume inspect "$VW" "$VC" >/dev/null 2>&1; then
-    local v
+    local v kind sfx
     for v in "$VW" "$VC"; do
       docker volume inspect "$v" >/dev/null 2>&1 && continue
-      docker volume create --label "factory.root=$ROOT" "$v" >/dev/null || err "cannot create volume $v"
+      kind=work; sfx="w-$$"; [ "$v" = "$VC" ] && { kind=cache; sfx="c-$$"; }
+      docker volume create --label "factory.root=$ROOT" --label "mandos.project=$PROJ" --label "mandos.kind=$kind" "$v" >/dev/null || err "cannot create volume $v"
       # The box runs as uid $UID_IN: hand it the new volume. One root command inside a container; nothing runs on this machine.
-      docker run --rm -u 0 --network none -v "$v:/v" "$IMG" chown "$UID_IN:$UID_IN" /v >/dev/null 2>&1 || err "cannot initialise volume $v"
+      docker run --rm --name "$(box_cname init "$sfx")" "${BOX_LABELS[@]}" --label "mandos.step=init" -u 0 --network none -v "$v:/v" "$IMG" chown "$UID_IN:$UID_IN" /v >/dev/null 2>&1 || err "cannot initialise volume $v"
     done
   fi
   BOX_SETUP_DONE=1
@@ -402,7 +422,9 @@ runbox() {  # runbox <net|none|<docker network>> <label> <command>: sync the tre
   setup
   BOX_WAIT_S=0; local bstart; bstart=$(date +%s)
   [ -n "${ALONE:-}" ] || [ -n "${BOX_LOCK:-}" ] || box_lock
-  local net="$1" cn="factory-box-$SLUG-$2-$$" out=() netargs=(--network none) copy_out sync_list=() all_out sp left
+  local net="$1" step="$2" tstep="$2" cn out=() netargs=(--network none) copy_out sync_list=() all_out sp left
+  if [ "$2" = run ]; then step="${BSTEP:-run}"; tstep="${BSTEP:-manual}"; fi
+  cn="$(box_cname "$step")"
   copy_out="$(cfg_list box_copy_out | tr '\n' ' ')"
   if [ "$2" = run ] && [ -n "${BOX_VERIFY_OUT:-}" ]; then   # `factory.py verify <name>`: the proof files it writes come back too
     case "$BOX_VERIFY_OUT" in .tasks/verify/.*|.tasks/verify/*[!A-Za-z0-9._-]*) err "bad BOX_VERIFY_OUT '$BOX_VERIFY_OUT'";; .tasks/verify/?*) copy_out="$copy_out $BOX_VERIFY_OUT";; *) err "bad BOX_VERIFY_OUT '$BOX_VERIFY_OUT'";; esac
@@ -412,7 +434,7 @@ runbox() {  # runbox <net|none|<docker network>> <label> <command>: sync the tre
   fi
   all_out="$copy_out${sync_list[*]:+ ${sync_list[*]}}"
   [ "$net" = net ] && netargs=()
-  case "$net" in factory-probe-*) netargs=(--network "$net");; esac
+  case "$net" in factory-probe-*|mandos-*-probe-*) netargs=(--network "$net");; esac
   # ALONE: an empty work folder that lives for this run only, instead of the repository's volumes, and nothing copied out
   local mounts=(-v "$VW:/work" -v "$VC:/cache") cache_env=(-e MYPY_CACHE_DIR=/cache/mypy -e RUFF_CACHE_DIR=/cache/ruff)
   if [ -n "${ALONE:-}" ]; then mounts=(--tmpfs "/work:exec,uid=$UID_IN,gid=$UID_IN,mode=0755"); all_out=""; sync_list=(); cache_env=(); fi
@@ -439,10 +461,10 @@ runbox() {  # runbox <net|none|<docker network>> <label> <command>: sync the tre
     mkdir -p .tasks/box-out && chmod 0700 .tasks/box-out 2>/dev/null
     [ "$(cd .tasks/box-out && pwd -P)" = "$(cd "$ROOT" && pwd -P)/.tasks/box-out" ] || err ".tasks/box-out resolves outside this repo: refusing"
     outdir="$(hostpath "$ROOT/.tasks/box-out")"; out=(-v "$outdir:/out")
-    [ "$(uname -s)" = Linux ] && docker run --rm -u 0 --network none -v "$outdir:/out" "$IMG" chown -R -h "$UID_IN:$UID_IN" /out >/dev/null 2>&1
+    [ "$(uname -s)" = Linux ] && docker run --rm --name "$(box_cname chown "in-$$")" "${BOX_LABELS[@]}" --label "mandos.step=chown" -u 0 --network none -v "$outdir:/out" "$IMG" chown -R -h "$UID_IN:$UID_IN" /out >/dev/null 2>&1
   fi
   local tmo=(); [ -n "$TIMEOUT_BIN" ] && tmo=("$TIMEOUT_BIN" --foreground "${TMO}m")
-  tree_tar | ${tmo[@]+"${tmo[@]}"} docker run --rm -i --name "$cn" "${HARDEN[@]}" ${netargs[@]+"${netargs[@]}"} \
+  tree_tar | ${tmo[@]+"${tmo[@]}"} docker run --rm -i --name "$cn" "${BOX_LABELS[@]}" --label "mandos.step=$step" "${HARDEN[@]}" ${netargs[@]+"${netargs[@]}"} \
       --tmpfs "$HOME_IN:exec,uid=$UID_IN,gid=$UID_IN,mode=0755" "${mounts[@]}" ${out[@]+"${out[@]}"} \
       -e BOX_CMD="$3" -e BOX_OUT="$all_out" -e GATE_BASE="${GATE_BASE:-}" -e TERM=dumb -e NO_COLOR=1 -e FORCE_COLOR=0 ${cache_env[@]+"${cache_env[@]}"} ${EXTRA_ENV[@]+"${EXTRA_ENV[@]}"} ${direnv[@]+"${direnv[@]}"} \
       -w /work "$IMG" sh -c "$INNER"
@@ -450,7 +472,7 @@ runbox() {  # runbox <net|none|<docker network>> <label> <command>: sync the tre
   if [ -n "$outdir" ]; then
     # Hand the folder back (links are not followed), then treat what came out of the box as untrusted: no symlinks,
     # no device files or pipes, only plain files and folders stay.
-    [ "$(uname -s)" = Linux ] && docker run --rm -u 0 --network none -v "$outdir:/out" "$IMG" chown -R -h "$(id -u):$(id -g)" /out >/dev/null 2>&1
+    [ "$(uname -s)" = Linux ] && docker run --rm --name "$(box_cname chown "out-$$")" "${BOX_LABELS[@]}" --label "mandos.step=chown" -u 0 --network none -v "$outdir:/out" "$IMG" chown -R -h "$(id -u):$(id -g)" /out >/dev/null 2>&1
     # A folder the box left without write or search permission (mode 0555, 0000) would keep a link inside it out of
     # reach of the rm below, and out of sight of the check after it: every folder is opened up first.
     find .tasks/box-out -type d -exec chmod u+rwx {} \; 2>/dev/null   # one at a time: each folder is opened before find steps into it
@@ -472,8 +494,8 @@ runbox() {  # runbox <net|none|<docker network>> <label> <command>: sync the tre
     fi
   fi
   local bsecs=$(( $(date +%s) - bstart ))
-  [ -d .tasks ] && printf '{"ts":"%s","ev":"box","cmd":"%s","rc":%d,"secs":%d,"wait_s":%d,"sync_out":%d}\n' \
-    "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$2" "$rc" "$bsecs" "${BOX_WAIT_S:-0}" "${#sync_list[@]}" >> .tasks/telemetry.jsonl 2>/dev/null || true
+  [ -d .tasks ] && printf '{"ts":"%s","ev":"box","cmd":"%s","step":"%s","task":"%s","rc":%d,"secs":%d,"wait_s":%d,"sync_out":%d}\n' \
+    "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$2" "$tstep" "$BTASK_TEL" "$rc" "$bsecs" "${BOX_WAIT_S:-0}" "${#sync_list[@]}" >> .tasks/telemetry.jsonl 2>/dev/null || true
   if [ "$rc" -eq 124 ]; then docker rm -f "$cn" >/dev/null 2>&1; echo "BOX=TIMEOUT after $TMO min (box_timeout_min in .factory.json)"; return 124; fi
   return "$rc"
 }
@@ -512,12 +534,12 @@ case "$CMD" in
     if [ $force = 0 ]; then
       setup
       istart=$(date +%s); BOX_WAIT_S=0; box_lock
-      cur_sig="$(docker run --rm "${HARDEN[@]}" --network none -v "$VW:/work:ro" "$IMG" cat /work/.box/deps.sha 2>/dev/null | tr -d '\r\n' || true)"
+      cur_sig="$(docker run --rm --name "$(box_cname deps "$$")" "${BOX_LABELS[@]}" --label "mandos.step=install" "${HARDEN[@]}" --network none -v "$VW:/work:ro" "$IMG" cat /work/.box/deps.sha 2>/dev/null | tr -d '\r\n' || true)"
       if [ "$cur_sig" = "$sig" ]; then
         echo "box: dependencies unchanged ($h)"
         isecs=$(( $(date +%s) - istart ))
-        [ -d .tasks ] && printf '{"ts":"%s","ev":"box","cmd":"install","rc":0,"secs":%d,"wait_s":%d,"sync_out":0}\n' \
-          "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$isecs" "${BOX_WAIT_S:-0}" >> .tasks/telemetry.jsonl 2>/dev/null || true
+        [ -d .tasks ] && printf '{"ts":"%s","ev":"box","cmd":"install","step":"install","task":"%s","rc":0,"secs":%d,"wait_s":%d,"sync_out":0}\n' \
+          "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$BTASK_TEL" "$isecs" "${BOX_WAIT_S:-0}" >> .tasks/telemetry.jsonl 2>/dev/null || true
         rc=0; [ $own = 1 ] && { deps_mark "$h" || rc=$?; }
         exit $rc
       fi
@@ -633,11 +655,15 @@ PY
       case "$v" in *[!A-Za-z0-9_]*) err "probe_env names must be environment variable names (got '$v')";; esac
       EXTRA_ENV+=(-e "$v")
     done
+    if [ -z "$BTASK" ]; then
+      _pn="$(basename "${P%.*}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+|-+$//g' | cut -c1-20 | sed -E 's/-+$//')"
+      [ -n "$_pn" ] && { BTASK="$_pn"; BTASK_TEL="$_pn"; BOX_LABELS+=(--label "mandos.task=$BTASK_TEL"); }
+    fi
     if [ "$MODE" = services ]; then
       ensure_docker
       [ -n "$(cfg_list probe_services)" ] || err 'probe_mode services needs "probe_services": ["db:5432=postgres:16-alpine POSTGRES_PASSWORD=test", ...]'
-      NETMODE="factory-probe-$SLUG-$$"
-      docker network create --internal "$NETMODE" >/dev/null || err "cannot create the probe network"
+      NETMODE="mandos-$PROJ-probe-$$"
+      docker network create --internal --label "factory.root=$ROOT" --label "mandos.project=$PROJ" "$NETMODE" >/dev/null || err "cannot create the probe network"
       SVC_UP=1   # on_exit removes the services and the network
       while IFS= read -r s; do
         [ -n "$s" ] || continue
@@ -651,7 +677,7 @@ PY
         case "$rest" in "-- "*) envpart=""; svcmd=(${rest#-- });; esac; set +f
         for kv in $envpart; do printf '%s' "$kv" | grep -qE '^[A-Za-z_][A-Za-z0-9_]*=' || err "probe_services: '$kv' is not KEY=VALUE"; envs+=(-e "$kv"); done
         cname="$NETMODE-$alias"; SVC_NAMES+=("$cname")
-        docker run -d --rm --name "$cname" --network "$NETMODE" --network-alias "$alias" --security-opt no-new-privileges \
+        docker run -d --rm --name "$cname" "${BOX_LABELS[@]}" --label "mandos.step=probe-service" --network "$NETMODE" --network-alias "$alias" --security-opt no-new-privileges \
           --memory 1g --pids-limit 512 ${envs[@]+"${envs[@]}"} "$img" ${svcmd[@]+"${svcmd[@]}"} >/dev/null || err "service '$alias' ($img) did not start"
         [ -n "$port" ] && WAIT="$WAIT $alias:$port"
       done <<< "$(cfg_list probe_services)"
@@ -682,7 +708,7 @@ exit $rc'
     done
     if [ ${#cargs[@]} -gt 0 ]; then
       echo "box: verifying tools (${cargs[*]})..." >&2
-      cout="$(${ctmo[@]+"${ctmo[@]}"} docker run --rm "${HARDEN[@]}" --network none -v "$VW:/work" -w /work "$IMG" sh -c 'm=0; for c in "$@"; do if command -v "$c" >/dev/null 2>&1; then echo "ok      $c (box)"; else echo "MISSING $c (box)"; m=1; fi; done; exit $m' _ "${cargs[@]}" 2>&1)"
+      cout="$(${ctmo[@]+"${ctmo[@]}"} docker run --rm --name "$(box_cname check "$$")" "${BOX_LABELS[@]}" --label "mandos.step=check" "${HARDEN[@]}" --network none -v "$VW:/work" -w /work "$IMG" sh -c 'm=0; for c in "$@"; do if command -v "$c" >/dev/null 2>&1; then echo "ok      $c (box)"; else echo "MISSING $c (box)"; m=1; fi; done; exit $m' _ "${cargs[@]}" 2>&1)"
       crc=$?
       [ -n "$cout" ] && printf '%s\n' "$cout"
       if [ "$crc" -eq 124 ]; then echo "BOX=TIMEOUT check did not finish within 120s"; exit 124; fi
@@ -690,12 +716,32 @@ exit $rc'
       [ "$crc" -ne 0 ] && m=1
     fi
     [ $m -eq 0 ] && echo "BOX=OK image=$IMG" || echo "BOX=MISSING image=$IMG"; exit $m;;
-  shell) setup; docker run --rm -it "${HARDEN[@]}" --tmpfs "$HOME_IN:exec,uid=$UID_IN,gid=$UID_IN,mode=0755" -v "$VW:/work" -v "$VC:/cache" -w /work "$IMG" sh;;
+  shell) setup; docker run --rm -it --name "$(box_cname shell "$$")" "${BOX_LABELS[@]}" --label "mandos.step=shell" "${HARDEN[@]}" --tmpfs "$HOME_IN:exec,uid=$UID_IN,gid=$UID_IN,mode=0755" -v "$VW:/work" -v "$VC:/cache" -w /work "$IMG" sh;;
   status)
+    ensure_docker; resolve_vols
+    echo "project $PROJ ($ROOT)"
+    for v in "$VW" "$VC"; do
+      leg=""; { [ "$v" = "$VW_OLD" ] || [ "$v" = "$VC_OLD" ]; } && leg=" (legacy; 'box.sh rm && box.sh install' renames to mandos-$PROJ-*)"
+      docker volume inspect "$v" >/dev/null 2>&1 && echo "volume  $v$leg" || echo "none    $v"
+    done
+    docker image inspect "$IMG" >/dev/null 2>&1 && echo "image   $IMG" || echo "no image $IMG (run: bash scripts/box.sh build)"
+    while IFS=$'\t' read -r cname cstat cstep ctask; do
+      cname="${cname%$'\r'}"; cstat="${cstat%$'\r'}"; cstep="${cstep%$'\r'}"; ctask="${ctask%$'\r'}"
+      [ -n "$cname" ] && echo "active  $cname ($cstat${cstep:+, step=$cstep}${ctask:+, task=$ctask})"
+    done < <(docker ps --filter "label=factory.root=$ROOT" --format '{{.Names}}\t{{.Status}}\t{{.Label "mandos.step"}}\t{{.Label "mandos.task"}}' 2>/dev/null)
+    if [ "${1:-}" = "--all" ]; then
+      while IFS=$'\t' read -r v vroot; do
+        v="${v%$'\r'}"; vroot="${vroot%$'\r'}"; [ -n "$v" ] && echo "known   $v -> ${vroot:-?}"
+      done < <(docker volume ls --filter label=factory.root --format '{{.Name}}\t{{.Label "factory.root"}}' 2>/dev/null)
+    fi;;
+  ps)
     ensure_docker
-    for v in "$VW" "$VC"; do docker volume inspect "$v" >/dev/null 2>&1 && echo "volume  $v" || echo "none    $v"; done
-    docker image inspect "$IMG" >/dev/null 2>&1 && echo "image   $IMG" || echo "no image $IMG (run: bash scripts/box.sh build)";;
-  rm)    ensure_docker; for v in "$VW" "$VC"; do docker volume rm -f "$v" >/dev/null 2>&1 && echo "removed $v"; done;;
+    docker ps --filter label=mandos.project --format 'table {{.Names}}\t{{.Label "mandos.project"}}\t{{.Label "mandos.task"}}\t{{.Label "mandos.step"}}\t{{.Status}}\t{{.Image}}' 2>/dev/null;;
+  rm)
+    ensure_docker
+    for v in "$VW_NEW" "$VC_NEW" "$VW_OLD" "$VC_OLD"; do
+      docker volume inspect "$v" >/dev/null 2>&1 && docker volume rm -f "$v" >/dev/null 2>&1 && echo "removed $v"
+    done; : ;;
   gc)
     ensure_docker
     while IFS= read -r v; do

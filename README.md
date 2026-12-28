@@ -7,7 +7,7 @@
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-0.3.3-0B63CE?style=flat-square" alt="Version 0.3.3" />
+    <img src="https://img.shields.io/badge/version-0.3.4-0B63CE?style=flat-square" alt="Version 0.3.4" />
     <img src="https://img.shields.io/badge/agents-Claude%20%C2%B7%20agy%20%C2%B7%20Codex%20%C2%B7%20Gemini%20%C2%B7%20Cursor-1E293B?style=flat-square" alt="Agents: Claude, agy, Codex, Gemini, Cursor" />
     <img src="https://img.shields.io/badge/box__mode-ship%20%C2%B7%20strict%20%C2%B7%20off-0F766E?style=flat-square" alt="Box modes: ship, strict, off" />
     <img src="https://img.shields.io/badge/self--tests-1%2C600%2B%20passing-059669?style=flat-square" alt="1,600+ self-tests passing" />
@@ -162,7 +162,7 @@ python scripts/factory.py doctor                        # Health check (hooks, d
 python scripts/factory.py adapter agy --write --hooks   # Sync AGENTS.md, .agents/skills/ & .agents/hooks.json
 python scripts/factory.py carry                         # "Fix in next task" queue from non-blocking review items
 python scripts/factory.py review-record .tasks/T01.review.md  # Bind a non-Claude review verdict to the tree
-python scripts/factory.py telemetry                     # Gate failure buckets, SDLC speed/stability & hotspots
+python scripts/factory.py telemetry [--feature active]  # Scoped bottlenecks, box step breakdown & SDLC health
 python scripts/factory.py tidy --apply                  # Prune old logs, screenshots, APKs & closed notes
 python scripts/factory.py export <dir>                  # Clean client handover with zero kit files or leaks
 ```
@@ -246,5 +246,5 @@ Start with [`docs/guide.md`](docs/guide.md), or jump straight to a topic:
 
 ---
 
-**Status:** `0.3.3` — used daily, actively evolving · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md)  
+**Status:** `0.3.4` — used daily, actively evolving · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md)  
 **License:** MIT — see [LICENSE](LICENSE).

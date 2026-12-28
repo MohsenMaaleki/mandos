@@ -21,20 +21,26 @@ and the spec's `## UI / UX` block for the states that must exist. **At most 12 c
 
 ## The tool (the only way you touch the browser)
 - `bash scripts/web.sh check` - first, once. `WEB=MISSING ...` -> stop: report WEB=ERROR with the install hint.
-- `bash scripts/web.sh audit <url> <name>[-<page>] [--viewports 1440x900,390x844] [--wait-ms N]` - desktop + mobile full-page
-  shots into `.tasks/web/<name>[-<page>]/` (cleared on each run) and counts of console/page errors, failed or blocked
-  requests, horizontal overflow, broken images and controls without an accessible name. Run it on every page you check.
-- `bash scripts/web.sh shot <url> <name>-<check-id> [--viewport WxH] [--wait-ms N] [--full-page]` - one screenshot for a
-  check that needs its own picture (a state reached by URL, a narrow viewport).
-- `<url>` is always written out in full: `http://127.0.0.1:<port>/...`, `http://localhost:<port>/...` or `http://[::1]:<port>/...`.
+- `bash scripts/web.sh audit <url> <name>[-<page>] [--viewports 1440x900,390x844] [--paths /a,/b,...] [--theme light|dark] [--wait-ms N]` -
+  desktop + mobile full-page shots into `.tasks/web/<name>[-<page>]/` (cleared on each run; `<vp>.png` for one URL or `<slug>-<vp>.png` with `--paths`)
+  and counts of console/page errors, failed or blocked requests, horizontal overflow, broken images and controls without an accessible name.
+- `bash scripts/web.sh shot <url> <name>-<check-id> [--viewport WxH] [--theme light|dark] [--wait-ms N] [--full-page]` - one screenshot for a
+  check that needs its own picture (a state, modal, tab, or narrow viewport).
+- Sign-in & UI interactions (built into both `audit` and `shot`, executed inside headless Chromium with zero custom host scripts):
+  - `--login-url <loopback-url> --fill "<selector>=<value>" ... --click "<selector>" [--save-auth <id>]` signs in once before opening `<url>` / `--paths`,
+    and `--save-auth <id>` persists loopback cookies + `localStorage` to `.tasks/web/.auth-<id>.json`.
+  - `--auth <id>` reuses that saved session on later `audit` or `shot` calls, so `--fill "<selector>=<value>"`, `--click "<selector>"` and
+    `--press <Key>` (e.g. `Escape`, `Enter`) can interact directly with authenticated pages (modals, tabs, drawers, filters, validation states).
+- `<url>` (and `--login-url`) is always written out in full: `http://127.0.0.1:<port>/...`, `http://localhost:<port>/...` or `http://[::1]:<port>/...`.
   No other host, no `file://`, no variables. Anything the page fetches from outside this machine is blocked and counted
   as an error: that is a finding (the app must not depend on external URLs), not something to work around.
-- No `curl`, no other browser, no `npm`/`npx`/`pip`, no edits outside `.tasks/<name>.web.md` (and `.tasks/web/<name>.{mjs,js,py}`).
+- No `curl`, no other browser, no `npm`/`npx`/`pip`, no edits outside `.tasks/<name>.web.md`.
 
 ## How
-1. `check`, then `audit` on the base URL. For each check: reach its state by URL (path, query) where the app allows it,
+1. `check`, then `audit` on the base URL (add `--login-url ... --save-auth session` first when routes require sign-in, and `--paths /a,/b,...`
+   to batch routes in one browser launch). For each check: reach its state by URL or `--auth session` + `--fill`/`--click`/`--press`/`--theme`,
    `audit` or `shot` it, then **open the screenshot with Read** and judge PASS / FAIL against the expected result, not
-   against what seems plausible. A check that needs clicks or typing you can't reach by URL -> SKIP "needs interaction:
+   against what seems plausible. A check that needs multi-page drag-and-drop or native OS pickers `web.sh` cannot express -> SKIP "needs interaction:
    device-tester or a human". Visual checks are judged on the picture; never call one PASS without opening its shot.
 2. Any console error, page error, failed request, blocked external request, overflow or broken image that `web.sh`
    reports is a FAIL row of its own (name the page and viewport), even when the checks themselves passed.

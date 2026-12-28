@@ -1,6 +1,6 @@
 {
  "kit": "mandos",
- "version": "0.3.3",
+ "version": "0.3.4",
  "tested_with": "2.1.358",
  "editable": [
   "scripts/gate.cmd",
@@ -111,7 +111,7 @@
   ".claude/agents/reviewer.md": "0747f817082d58d39617927c796f9af8dcc71c751973b1d1019296efa724a3b2",
   ".claude/agents/security-reviewer.md": "b3e6572f2201dd7bde4ef9c70c8e75213834588227426e228379c91fc27dbcc8",
   ".claude/agents/ui-reviewer.md": "b294f6ace11ccfebb8dfb5c275ee2d1a4cef16bafa03bb63cff6aebdd9ba52c3",
-  ".claude/agents/web-tester.md": "4073906f9cd1ad7995623c70ac711e56d80bf1d9ddbe309265aee2f25b4f501c",
+  ".claude/agents/web-tester.md": "90b896018d47e0469ddac5f3cc2bdf7b9f8127679d021fb531fa7155bd9f3793",
   ".claude/settings.factory.json": "0052611466450576fd8bbf8d46fbd6a74b0db388b705b19a7dd446749bafbde7",
   ".claude/skills/factory-architecture/SKILL.md": "fec86c492ae401c37169c78f6fbe3abf86f23e5f5af49617af0f251d38494694",
   ".claude/skills/factory-auto/SKILL.md": "f9ceb6a0040995f6305e53d2d0047635111ca88896e37c35572562eee18d6078",
@@ -139,19 +139,19 @@
   "scripts/adb.sh": "ae4756d05c8a5782e79905c04d3c84e04124593817afa667c8081462d5cd4e50",
   "scripts/box/node.Dockerfile": "42f021519ecf76ba1cb528fa1580f415c17b9cc57b75de313a983578b3aabc6c",
   "scripts/box/python.Dockerfile": "1102089726e2cdf6abf645c0db25511604894f43df3760e7181f556580345d17",
-  "scripts/box.sh": "715a7baec8a8a028e1e935773b13055468eb2ec8efb7a20916e8164de5d9bb49",
+  "scripts/box.sh": "63947de6778ff9c50ed3f81a3ef2f5472ed2f68f77594174e68f94621e9b88ce",
   "scripts/device.sh": "9d0db462ee98611b2a34b793be19756a0925a6d43c5fe84a6cfa72996aa3af51",
-  "scripts/factory.py": "a7c5a8a0e27c71f020c3a18cf0506da6efa28a0b8387aac533b32deba792e953",
+  "scripts/factory.py": "448b48d7c8cb093e8ab228653592c70c4c9851865972a70fcf163992bc600179",
   "scripts/gate.cmd": "d7a4e33fde9c85eb2a20f81c37d94745ce74c9d1e816bc08639ae582b0ff41ed",
   "scripts/gate.deps.cmd": "ccb4c1df133580cd9fdc58a12e48031fbad3126415ad6af9b990ecbb6b3b1b20",
   "scripts/gate.full.cmd": "0e3639298de8f4420eb00209d4d66c593cbc1b1f150edbda0ec2df5a7b74dc6a",
   "scripts/gate.model.cmd": "e266746067dec348f97724ffc8b1a8a1c1cae93f88518ece7fa9d1f7673edf06",
-  "scripts/gate.sh": "32e8f23428c72907b5cc59217750be14980dfa5363835dfbfad15c03646b9b75",
+  "scripts/gate.sh": "df2be0049f79cf8f947f2d2f17dd78de27cc1588296440c117fa614177f76791",
   "scripts/hook.sh": "1bd8d4ed0292c7c7955a9b46113de299449f2a99221ea69b93f25488d1436707",
   "scripts/launch-leader.sh": "e7cf8b3dba5c74130db814a183586232f868c9e951c5e21e46a21990b74f27d9",
-  "scripts/selftest.sh": "5ec9dcf4cc62a041b607ac2228813f73de679d2355e47364401f36f660ecfcb6",
+  "scripts/selftest.sh": "330f2215e1eba2c825d5960c2b9d619f82ac8692948bc449b82fcafb4c1ebd08",
   "scripts/verify.cmd": "fadf4ee3006d9e1fe203925a076db82e603d48a77162796698f2299e21beb31b",
-  "scripts/web.sh": "05a52bc9a2b5c0cc5c44a90855fa8dcca8fd3763168479131fa0168c1b9481ae"
+  "scripts/web.sh": "be109dc34b95e420c5bd0ece088e50cc1705e6f57aca724fa0f551a3a8e3899e"
  },
  "mods": {
   "next-step": {

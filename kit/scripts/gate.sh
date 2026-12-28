@@ -246,8 +246,20 @@ fi
 git check-ignore -q .tasks/.probe || { echo "GATE=ERROR class=env .tasks/ is not ignored by git (a .gitignore rule re-includes it?)" >&2; exit 3; }
 LOG=".tasks/${ID}.gate.log"
 ATTEMPTS=".tasks/${ID}.attempts"
-tel_gate() { [ -d .tasks ] && printf '{"ts":"%s","ev":"gate","task":"%s","mode":"%s","verdict":"%s","class":"%s","secs":%d,"attempt":%d,"dup_tree":%s}\n' \
-  "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$ID" "$MODE" "$1" "$2" "${3:-0}" "${4:-0}" "${5:-false}" >> .tasks/telemetry.jsonl 2>/dev/null || true; }
+FEAT_SLUG=""
+if [ -f .tasks/STATE.md ]; then
+  _ph="$(grep -iE '^Phase:' .tasks/STATE.md 2>/dev/null | head -1 | tr -d '\r' | sed -E 's/^Phase:[[:space:]]*//; s/[[:space:].,;:].*$//' | tr '[:upper:]' '[:lower:]')"
+  case "$_ph" in done|closed|none|-) ;; *)
+    FEAT_SLUG="$(grep -iE '^Feature:' .tasks/STATE.md 2>/dev/null | head -1 | tr -d '\r' | sed -E 's#^Feature:[[:space:]]*`?##; s#`?([[:space:],;]|$).*##; s#^docs/specs/##; s#\.md$##; s#.*/##' | tr -cd 'A-Za-z0-9._-' | cut -c1-48)"
+    case "$FEAT_SLUG" in -|none|n/a|NONE|N/A) FEAT_SLUG="";; esac ;;
+  esac
+fi
+[ "$MODE" = full ] && [ -z "$FEAT_SLUG" ] && FEAT_SLUG="$ID"
+EFF_BOX_MODE="${BOX_MODE:-}"; [ -z "$EFF_BOX_MODE" ] && { [ -n "$RAW_BOX" ] && EFF_BOX_MODE=strict || EFF_BOX_MODE=none; }
+BOX_STEP_CUR=gate; [ "$MODE" = full ] && BOX_STEP_CUR=full; [ "$MODE" = red ] && BOX_STEP_CUR=red
+export BOX_TASK="$ID" BOX_STEP="$BOX_STEP_CUR"
+tel_gate() { [ -d .tasks ] && printf '{"ts":"%s","ev":"gate","task":"%s","mode":"%s","verdict":"%s","class":"%s","secs":%d,"attempt":%d,"dup_tree":%s,"feat":"%s","box_mode":"%s"}\n' \
+  "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$ID" "$MODE" "$1" "$2" "${3:-0}" "${4:-0}" "${5:-false}" "$FEAT_SLUG" "$EFF_BOX_MODE" >> .tasks/telemetry.jsonl 2>/dev/null || true; }
 fail() {
   local v="ERROR" c="env" el=0
   case "$1" in GATE=FAIL*) v="FAIL";; esac

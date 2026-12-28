@@ -40,8 +40,8 @@
   python factory.py kit-notes [add "<what>" [--kind ..] [--task <ID>] [--idea ".."] | done K<n> "<how>" | drop K<n> "<why>"]
                                                      docs/kit-notes.md: what the kit itself got wrong, for the human to read at the end of a feature
   python factory.py denials [--clear]                list or safely clear .tasks/denials.md (auto-mode refusal log)
-  python factory.py telemetry [--since <date|base>] [--clear]
-                                                     bottlenecks & kit friction from .tasks/telemetry.jsonl (gates, box, hooks, reviews)
+  python factory.py telemetry [--since <date|base>] [--until <date>] [--feature <slug|active>] [--last <Nd|Nh|N>] [--json] [--clear]
+                                                     bottlenecks & kit friction from .tasks/telemetry.jsonl (gates, box, hooks, web, reviews)
   python factory.py tidy [--apply]                   clear what is settled: superseded decisions, closed kit notes, fixed architecture problems, old bulk in .tasks/
   python factory.py challenge-eval [score]           does the challenger object to known flaws and stay quiet on sound proposals?
   python factory.py architecture                     ARCH=OK|STALE|MISSING|CLASH: is docs/architecture.md (or architecture_path) there and current?
@@ -1964,6 +1964,94 @@ def web_local(url):
     return bool(m) and not ("$" in url or "`" in url) and (m.group(2) is None or 1 <= int(m.group(2)) <= 65535)
 
 
+def _has_top_eq(s):
+    """True when `s` contains an `=` outside `[...]` attribute brackets and quotes."""
+    d, q, i, n = 0, "", 0, len(s)
+    while i < n:
+        c = s[i]
+        if q:
+            if c == "\\":
+                i += 2
+                continue
+            if c == q:
+                q = ""
+        elif c in "'\"":
+            q = c
+        elif c == "[":
+            d += 1
+        elif c == "]" and d > 0:
+            d -= 1
+        elif c == "=" and d == 0:
+            return i > 0
+        i += 1
+    return False
+
+
+def web_args_local(args):
+    """True when `scripts/web.sh shot|audit <args...>` opens only explicit loopback URLs and safe relative `--paths`."""
+    if len(args) < 4 or not web_local(args[2]):
+        return False
+    i = 3
+    while i < len(args):
+        tok = args[i]
+        clean = tok.strip("'\"")
+        if clean == "--login-url":
+            if i + 1 >= len(args) or not web_local(args[i + 1]):
+                return False
+            i += 2
+            continue
+        if clean.startswith("--login-url="):
+            if not web_local(clean.split("=", 1)[1]):
+                return False
+            i += 1
+            continue
+        if clean in ("--paths",):
+            if i + 1 >= len(args):
+                return False
+            raw_p = args[i + 1].strip("'\"")
+            if not raw_p or "$" in raw_p or "`" in raw_p:
+                return False
+            if any(not p.startswith("/") or p.startswith("//") or "@" in p or "\\" in p for p in raw_p.split(",")):
+                return False
+            i += 2
+            continue
+        if clean.startswith("--paths="):
+            raw_p = clean.split("=", 1)[1]
+            if not raw_p or "$" in raw_p or "`" in raw_p:
+                return False
+            if any(not p.startswith("/") or p.startswith("//") or "@" in p or "\\" in p for p in raw_p.split(",")):
+                return False
+            i += 1
+            continue
+        if clean == "--fill":
+            if i + 1 >= len(args):
+                return False
+            v1 = args[i + 1].strip("'\"")
+            i += 2 if _has_top_eq(v1) else 3
+            if i > len(args):
+                return False
+            continue
+        if clean in ("--click", "--press", "--theme", "--viewport", "--viewports", "--wait-ms", "--save-auth", "--auth"):
+            if i + 1 >= len(args):
+                return False
+            if clean in ("--save-auth", "--auth") and not NAME_OK.match(args[i + 1].strip("'\"")):
+                return False
+            i += 2
+            continue
+        if clean.startswith(("--fill=", "--click=", "--press=", "--theme=", "--viewport=", "--viewports=", "--wait-ms=")):
+            i += 1
+            continue
+        if clean.startswith(("--save-auth=", "--auth=")):
+            if not NAME_OK.match(clean.split("=", 1)[1]):
+                return False
+            i += 1
+            continue
+        if re.match(r"^[a-z][a-z0-9+.-]*:", clean, re.I) and not web_local(tok):
+            return False
+        i += 1
+    return True
+
+
 def local_host(host):
     """True for this machine and this network: localhost, a loopback or private address. A name, a public address, a
     link-local one (169.254.x.x) or a number in another notation is not."""
@@ -2865,10 +2953,9 @@ def shell_check(root, cmd, cwd=None, depth=0):
                     return ("`open` with a web address makes the test device fetch it, so that is the leader's. Agents open the "
                             "app's own links (`myapp://...`) or an address on this machine or this network (localhost, "
                             "10.0.2.2, 192.168.x.x), written out in full, not as a variable.")
-            if script == "scripts/web.sh" and sub in ("shot", "audit") and not (len(args) > 2 and web_local(args[2]) and all(
-                    web_local(x) for x in args[3:] if re.match(r"^['\"]?[a-z][a-z0-9+.-]*:", x, re.I))):
+            if script == "scripts/web.sh" and sub in ("shot", "audit") and not web_args_local(args):
                 return ("`scripts/web.sh` opens only this machine's loopback addresses, written out in full: http://127.0.0.1:<port>/..., "
-                        "http://localhost:<port>/... or http://[::1]:<port>/... (no other host, file://, javascript: or data:).")
+                        "http://localhost:<port>/... or http://[::1]:<port>/... (no other host, file://, javascript:, data: or //host in --paths).")
             if script == "scripts/device.sh":  # agents get every verb on every backend, but cloud sessions (money) and the lock are the leader's
                 fetches = verb == "raw" or (verb == "install" and any(re.match(r"^['\"]?[a-z][a-z0-9+.-]*://", x, re.I) for x in args))
                 sub = "session" if verb in ("session", "unlock") or fetches else verb
@@ -3611,20 +3698,26 @@ def hook(name):
         except OSError:
             pass
         log_telemetry(root, "hook", hook="permission_denied", who=(t or ("agent" if agent else "leader")),
-                      tool=str(inp.get("tool_name") or "?"), why=str(inp.get("reason") or "auto-mode refusal"))
+                      tool=str(inp.get("tool_name") or "?"), rule="auto_mode", harness=("agy" if is_agy else "claude"),
+                      why=str(inp.get("reason") or "auto-mode refusal"))
     elif name == "stop" and not agent and not inp.get("stop_hook_active"):
         reason = stop_check(root, inp)
         out = {"decision": "block", "reason": "[factory] " + reason} if reason else None
     if out:
+        h_src = "agy" if is_agy else "claude"
         if name == "guard":
             if isinstance(out.get("hookSpecificOutput"), dict) and out["hookSpecificOutput"].get("permissionDecision") == "deny":
+                w_str = str(out["hookSpecificOutput"].get("permissionDecisionReason") or "")
                 log_telemetry(root, "hook", hook="guard", who=(t or ("agent" if agent else "leader")),
-                              tool=log_tool, why=str(out["hookSpecificOutput"].get("permissionDecisionReason") or ""))
+                              tool=log_tool, rule=_classify_hook_rule("guard", w_str), harness=h_src, why=w_str)
             elif out.get("decision") == "deny":
+                w_str = str(out.get("reason") or "")
                 log_telemetry(root, "hook", hook="guard", who=(t or ("agent" if agent else "leader")),
-                              tool=log_tool, why=str(out.get("reason") or ""))
+                              tool=log_tool, rule=_classify_hook_rule("guard", w_str), harness=h_src, why=w_str)
         elif name == "subagent_stop" and out.get("decision") == "block":
-            log_telemetry(root, "hook", hook="subagent_stop", who=(t or "agent"), tool="SubagentStop", why=str(out.get("reason") or ""))
+            w_str = str(out.get("reason") or "")
+            log_telemetry(root, "hook", hook="subagent_stop", who=(t or "agent"), tool="SubagentStop",
+                          rule="evidence_check", harness=h_src, why=w_str)
         sys.stdout.buffer.write(json.dumps(out, ensure_ascii=False).encode("utf-8"))
     elif is_agy:
         sys.stdout.buffer.write(b"{}")
@@ -7884,8 +7977,10 @@ def _review_rows(root, name=None):
     if not (is_task and cur_feat):
         return matched
     # Exclude rows explicitly tagged with a different feature. For legacy untagged rows (feat == ""), keep them only
-    # when the current feature has no tagged rows for that path yet AND the task wasn't already archived without a live file.
+    # when no other feature has already written tagged rows, the current feature has no tagged rows for that path yet,
+    # AND the task wasn't already archived without a live file.
     tagged_paths = {r[1] for r in matched if r[4] == cur_feat}
+    has_other_feats = any(r[4] and r[4] != cur_feat for r in raw)
     arch_dir = root / ".tasks" / "archive"
     archived_task = arch_dir.is_dir() and any(arch_dir.rglob(f"{name}.*"))
     out = []
@@ -7895,7 +7990,7 @@ def _review_rows(root, name=None):
             if feat == cur_feat:
                 out.append(row)
         else:
-            if path in tagged_paths:
+            if path in tagged_paths or has_other_feats:
                 continue
             if archived_task and not (root / path).is_file():
                 continue
@@ -7957,8 +8052,9 @@ def review_note(root, path, verdict):
     # The tree the reviewer was shown (its pack), so an edit made while it read can't pass as reviewed. A pack counts for
     # the first verdict after it only: a re-check gets no new pack, and is bound to the tree now, as is a review without one.
     f = root / REVIEW_LOG
-    rows = _review_rows(root)
     cur_feat = state_feature(root)[0]
+    m_name = re.match(r"^\.tasks/([\w.\-]+)\.(review|sec|ui)\.md$", path)
+    rows = _review_rows(root, m_name.group(1)) if m_name else _review_rows(root)
     scope = [r for r in rows if r[1] == path and (not cur_feat or not r[4] or r[4] == cur_feat)]
     pack = root / re.sub(r"\.(review|sec|ui)\.md$", ".pack.md", path)
     m = re.search(r"(?m)^Tree: ([0-9a-f]{40})$", read(pack)[:2000]) if pack.is_file() else None
@@ -7971,7 +8067,8 @@ def review_note(root, path, verdict):
         suffix = f" feat={cur_feat}" if cur_feat else ""
         with open(f, "a", encoding="utf-8", newline="\n") as h:
             h.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {path} {verdict} {tree}{suffix}\n")
-        log_telemetry(root, "review", path=path, verdict=verdict, round=len(scope) + 1)
+        rkind = m_name.group(2) if m_name else path.rsplit(".", 2)[-2]
+        log_telemetry(root, "review", path=path, kind=rkind, verdict=verdict, round=len(scope) + 1, feat=(cur_feat or None))
 
 
 def _sync_disk_reviews(root, name):
@@ -8165,7 +8262,7 @@ def review_waive(root, args):
     suffix = f" feat={cur_feat}" if cur_feat else ""
     with open(root / REVIEW_LOG, "a", encoding="utf-8", newline="\n") as h:
         h.write(f"{stamp_ts} {target_path} WAIVED {now}{suffix}\n")
-    log_telemetry(root, "review", path=target_path, verdict="WAIVED", why=why[:160])
+    log_telemetry(root, "review", path=target_path, kind=kind, verdict="WAIVED", why=why[:160], feat=(cur_feat or None))
     cap, rounds = cfg_int(root, "max_review_rounds", 2), review_rounds(root, name)
     return f"REVIEW=WAIVED name={name} kind={kind} file={target_path} tree={now[:12]} rounds={rounds}/{cap or 'unlimited'}", 0
 
@@ -8415,17 +8512,22 @@ def second_opinion(root, name, base=None):
     exe = find_bash()
     if not exe:
         return "SECOND_OPINION=ERROR bash not found", 3
+    sstart = time.time()
     try:
         r = subprocess.run([exe, "-c", cmd], cwd=str(root), env=env, capture_output=True, timeout=tmo)
         rc = r.returncode
         captured = (r.stdout + r.stderr).decode("utf-8", "replace")
     except subprocess.TimeoutExpired:
+        log_telemetry(root, "second_opinion", name=name, verdict="TIMEOUT", secs=int(time.time() - sstart))
         return f"SECOND_OPINION=ERROR name={name} timeout={tmo}s", 1
     except Exception as e:
+        log_telemetry(root, "second_opinion", name=name, verdict="ERROR", secs=int(time.time() - sstart))
         return f"SECOND_OPINION=ERROR name={name} {type(e).__name__}: {e}", 1
     if not out_file.is_file() or not read(out_file).strip():
         write_lf(out_file, captured or "(no output)\n")
     lines = len(read(out_file).splitlines())
+    log_telemetry(root, "second_opinion", name=name, verdict=("OK" if rc == 0 else "ERROR"),
+                  rc=rc, secs=int(time.time() - sstart), lines=lines)
     if rc != 0:
         return f"SECOND_OPINION=ERROR name={name} rc={rc} file=.tasks/{name}.second-opinion.md", 1
     return f"SECOND_OPINION=OK name={name} lines={lines} file=.tasks/{name}.second-opinion.md", 0
@@ -8459,13 +8561,14 @@ def verify_cmd(root, name):
     use_box = (effective_box_mode(cfg) in ("strict", "ship")) and (root / "scripts" / "box.sh").is_file() and cfg.get("verify_host") is not True
     rel = f".tasks/verify/{name}"
     env = dict(os.environ, FACTORY_VERIFY_NAME=name, FACTORY_VERIFY_DIR=rel)
+    vstart = time.time()
     try:
         if use_box:
             # inside the box: exported, so every command of an `a && b` line sees them; box.sh copies the proof folder to .tasks/box-out/
             back = root / ".tasks" / "box-out" / rel
             shutil.rmtree(back, ignore_errors=True)
             r = subprocess.run([exe, "scripts/box.sh", "run", f"export FACTORY_VERIFY_NAME={name} FACTORY_VERIFY_DIR={rel} && mkdir -p {rel} && {cmd}"],
-                               cwd=str(root), env=dict(env, BOX_VERIFY_OUT=rel), capture_output=True, timeout=tmo)
+                               cwd=str(root), env=dict(env, BOX_VERIFY_OUT=rel, BOX_TASK=name, BOX_STEP="verify"), capture_output=True, timeout=tmo)
             if back.is_dir() and _no_symlink_under(root, back) and _no_symlink_under(root, vdir):
                 shutil.copytree(back, vdir, symlinks=True, dirs_exist_ok=True)
                 shutil.rmtree(back, ignore_errors=True)
@@ -8475,11 +8578,15 @@ def verify_cmd(root, name):
         captured = (r.stdout + r.stderr).decode("utf-8", "replace")
     except subprocess.TimeoutExpired:
         write_lf(log, f"VERIFY timeout after {tmo}s\n")
+        log_telemetry(root, "verify", name=name, verdict="TIMEOUT", rc=124, secs=int(time.time() - vstart), boxed=use_box)
         return f"VERIFY=FAIL name={name} rc=124 timeout={tmo}s log=.tasks/verify/{name}.log", 1
     except Exception as e:
+        log_telemetry(root, "verify", name=name, verdict="ERROR", secs=int(time.time() - vstart), boxed=use_box)
         return f"VERIFY=ERROR name={name} {type(e).__name__}: {e}", 1
     write_lf(log, captured)
     artifacts = sum(1 for p in vdir.rglob("*") if p.is_file())
+    log_telemetry(root, "verify", name=name, verdict=("PASS" if rc == 0 else "FAIL"),
+                  rc=rc, secs=int(time.time() - vstart), artifacts=artifacts, boxed=use_box)
     if rc != 0:
         return f"VERIFY=FAIL name={name} rc={rc} artifacts={artifacts} log=.tasks/verify/{name}.log", 1
     return f"VERIFY=PASS name={name} artifacts={artifacts} log=.tasks/verify/{name}.log", 0
@@ -9005,6 +9112,64 @@ def kit_notes_cmd(root, argv):
 TELEMETRY_LOG = ".tasks/telemetry.jsonl"
 
 
+def _classify_hook_rule(hook_name, why):
+    """Map a hook refusal/block message to a stable rule slug for telemetry grouping."""
+    if hook_name == "permission_denied":
+        return "auto_mode"
+    s = (why or "").lower()
+    if hook_name == "subagent_stop" or "evidence check" in s:
+        return "evidence_check"
+    if "review=cap_reached" in s:
+        return "review_cap"
+    if "review findings are still open" in s or "no longer covers this code" in s:
+        return "review_stale"
+    if "outside its owns" in s or "in-tree builder" in s:
+        return "owns_scope"
+    if "may write inside this repository" in s or "writes inside this repository" in s or "outside this repository" in s:
+        return "outside_write"
+    if "leader-owned" in s or "gate stamp is written only" in s or "only their own files in .tasks/" in s:
+        return "protected_file"
+    if "home directory" in s or "whole drive" in s:
+        return "home_scan"
+    if "--no-verify" in s or "hooks are not active" in s or "is the leader's job" in s:
+        return "git_policy"
+    if "this repo has a box" in s or "use the bash tool" in s or "not allowed in boxed repo" in s:
+        return "strict_box_host"
+    if "loopback" in s or "on the network" in s or "start `docker`" in s:
+        return "network_isolation"
+    if "question dialog" in s or "only the leader asks" in s:
+        return "question_policy"
+    return "guard_policy"
+
+
+def _clip_words(s, limit=130):
+    s = (s or "").strip()
+    if len(s) <= limit:
+        return s
+    cut = s.rfind(" ", max(40, limit - 35), limit - 3)
+    return (s[:cut] if cut > 0 else s[:limit - 3]).rstrip(" ,;:-") + "..."
+
+
+def _parse_last_window(raw):
+    """Parse `--last <Nd|Nh|Nm|Nw|N>` into `(since_iso_or_None, tail_count_or_None, err_or_None)`."""
+    from datetime import datetime, timedelta, timezone
+    s = (raw or "").strip().lower()
+    if not s:
+        return None, None, "TELEMETRY=ERROR --last requires a duration (e.g. 24h, 7d) or event count (e.g. 50)"
+    if s.isdigit():
+        n = int(s)
+        if n <= 0:
+            return None, None, "TELEMETRY=ERROR --last event count must be >= 1"
+        return None, n, None
+    m = re.fullmatch(r"(\d+)([mhdw])", s)
+    if not m or int(m.group(1)) <= 0:
+        return None, None, f"TELEMETRY=ERROR invalid --last '{raw}' (use e.g. 30m, 24h, 7d, 2w, or event count 50)"
+    amt, unit = int(m.group(1)), m.group(2)
+    mult = {"m": 60, "h": 3600, "d": 86400, "w": 604800}[unit]
+    dt = datetime.now(timezone.utc) - timedelta(seconds=amt * mult)
+    return dt.strftime("%Y-%m-%dT%H:%M:%S.000Z"), None, None
+
+
 def log_telemetry(root, ev, **fields):
     """Append one metadata-only JSONL telemetry record to `.tasks/telemetry.jsonl` (<1ms, never fails a hook, never logs secrets)."""
     if not root or os.environ.get("FACTORY_DOCTOR_PROBE") == "1":
@@ -9017,9 +9182,13 @@ def log_telemetry(root, ev, **fields):
             if isinstance(v, str):
                 s = re.sub(r"\s+", " ", v).strip()
                 s = re.sub(r"^\[factory(?: evidence check)?\]\s*", "", s)
-                rec[k] = s[:140]
+                rec[k] = s[:220]
             else:
                 rec[k] = v
+        if "feat" not in rec and feature_open(root):
+            cf = state_feature(root)[0]
+            if cf:
+                rec["feat"] = cf[:48]
         d = Path(root) / ".tasks"
         d.mkdir(exist_ok=True)
         with open(Path(root) / TELEMETRY_LOG, "a", encoding="utf-8", newline="\n") as fh:
@@ -9028,16 +9197,70 @@ def log_telemetry(root, ev, **fields):
         pass
 
 
-def telemetry_summary(root, since=None, until=None):
+def telemetry_summary(root, since=None, until=None, feature=None, last=None, as_json=False):
     """Parse `.tasks/telemetry.jsonl` and surface gate/box bottlenecks, hook friction, and auto-flagged hotspots."""
     tf = Path(root) / TELEMETRY_LOG
+    if last is not None:
+        last_since, tail_n, lerr = _parse_last_window(last)
+        if lerr:
+            return lerr, [], lerr, 2
+    else:
+        last_since, tail_n = None, None
+    feat_slug, feat_tasks, feat_base_b = "", set(), None
+    if feature:
+        f_arg = str(feature).strip()
+        if f_arg.lower() in ("active", "current"):
+            feat_slug, spec_rel, _ = state_feature(root)
+            if not feat_slug:
+                empty_msg = "TELEMETRY=EMPTY no active feature in .tasks/STATE.md"
+                if as_json:
+                    return json.dumps({"status": "EMPTY", "reason": "no_active_feature", "events": 0, "file": TELEMETRY_LOG}, indent=2), [], empty_msg, 0
+                return empty_msg, [], f"TELEMETRY=EMPTY events=0 file={TELEMETRY_LOG}", 0
+        else:
+            feat_slug = re.sub(r"\.md$", "", norm(f_arg).rsplit("/", 1)[-1])
+            spec_rel = f"docs/specs/{feat_slug}.md"
+        sp_f = Path(root) / spec_rel
+        if sp_f.is_file():
+            stxt = read(sp_f)
+            feat_tasks = {t["id"] for t in parse_graph(stxt)}
+            bm = re.search(r"\bBASE\s*[:=]\s*([0-9a-fA-F]{7,40})\b", stxt)
+            if bm and git(root, "cat-file", "-e", bm.group(1) + "^{commit}")[0] == 0:
+                b_iso = git(root, "show", "-s", "--format=%cI", bm.group(1))[1].strip()
+                feat_base_b = utc_bound(b_iso)
     if not tf.is_file():
-        return (f"TELEMETRY=EMPTY no events yet in {TELEMETRY_LOG} (recorded automatically by gate.sh, box.sh, hooks, and reviews)",
-                [], f"TELEMETRY=EMPTY events=0 file={TELEMETRY_LOG}", 0)
+        empty_s = f"TELEMETRY=EMPTY events=0 file={TELEMETRY_LOG}"
+        if as_json:
+            return json.dumps({"status": "EMPTY", "events": 0, "file": TELEMETRY_LOG}, indent=2), [], empty_s, 0
+        return (f"TELEMETRY=EMPTY no events yet in {TELEMETRY_LOG} (recorded automatically by gate.sh, box.sh, web.sh, hooks, and reviews)",
+                [], empty_s, 0)
+    since_label = since
     if since == "base":
         st = status(root)
         since = git(root, "show", "-s", "--format=%cI", st["base"])[1].strip() if st.get("base") else None
     since_b, until_b = utc_bound(since), utc_bound(until, end=True)
+    if last_since and (not since_b or last_since > since_b):
+        since_b = last_since
+        since_label = f"last {last}"
+
+    def _matches_feature(d, ts):
+        ef = str(d.get("feat") or "")
+        if ef:
+            return ef == feat_slug
+        t_id = str(d.get("task") or "")
+        nm = str(d.get("name") or "")
+        pth = str(d.get("path") or "")
+        if t_id == feat_slug or nm == feat_slug or pth.startswith(f".tasks/{feat_slug}."):
+            return True
+        if feat_base_b and ts and ts < feat_base_b:
+            return False
+        if t_id and t_id in feat_tasks:
+            return True
+        if any(pth.startswith(f".tasks/{tid}.") for tid in feat_tasks):
+            return True
+        if feat_base_b and ts and ts >= feat_base_b and d.get("ev") in ("box", "hook", "web"):
+            return True
+        return False
+
     evs = []
     for line in read(tf).splitlines():
         try:
@@ -9051,20 +9274,34 @@ def telemetry_summary(root, since=None, until=None):
             continue
         if until_b and ts and ts > until_b:
             continue
+        if feat_slug and not _matches_feature(d, ts):
+            continue
         evs.append(d)
+    if tail_n is not None:
+        evs = evs[-tail_n:]
     if not evs:
-        return (f"TELEMETRY=EMPTY no events in {TELEMETRY_LOG} for this window",
-                [], f"TELEMETRY=EMPTY events=0 file={TELEMETRY_LOG}", 0)
+        empty_s = f"TELEMETRY=EMPTY events=0 file={TELEMETRY_LOG}"
+        if as_json:
+            return json.dumps({"status": "EMPTY", "feature": feat_slug or None, "events": 0, "file": TELEMETRY_LOG}, indent=2), [], empty_s, 0
+        return (f"TELEMETRY=EMPTY no events in {TELEMETRY_LOG} for this window" + (f" (feature={feat_slug})" if feat_slug else ""),
+                [], empty_s, 0)
     gates = [e for e in evs if e.get("ev") == "gate"]
     boxes = [e for e in evs if e.get("ev") == "box"]
     hooks = [e for e in evs if e.get("ev") == "hook"]
     revs = [e for e in evs if e.get("ev") == "review"]
     takes = [e for e in evs if e.get("ev") == "take"]
     cprots = [e for e in evs if e.get("ev") == "commit_protected"]
+    webs = [e for e in evs if e.get("ev") == "web"]
+    verifies = [e for e in evs if e.get("ev") == "verify"]
+    sops = [e for e in evs if e.get("ev") == "second_opinion"]
 
+    unfiltered = not (since or until or feat_slug or last)
     g_secs = sum(int(e.get("secs") or 0) for e in gates)
     g_task = [e for e in gates if e.get("mode") == "task"]
     g_avg = (sum(int(e.get("secs") or 0) for e in g_task) / len(g_task)) if g_task else 0.0
+    has_recent_split = unfiltered and len(g_task) > 20
+    g_recent = g_task[-20:] if has_recent_split else g_task
+    g_recent_avg = (sum(int(e.get("secs") or 0) for e in g_recent) / len(g_recent)) if g_recent else 0.0
     g_dups = sum(1 for e in gates if e.get("dup_tree") is True)
     g_by_v, g_fail_cls = {}, {}
     for e in gates:
@@ -9078,17 +9315,29 @@ def telemetry_summary(root, since=None, until=None):
     b_secs = sum(int(e.get("secs") or 0) for e in boxes)
     b_wait = sum(int(e.get("wait_s") or 0) for e in boxes)
     b_errs = sum(1 for e in boxes if int(e.get("rc") or 0) != 0)
+    b_by_step = {}
+    for e in boxes:
+        raw_cmd = str(e.get("cmd") or "run")
+        st_k = str(e.get("step") or ("manual" if raw_cmd == "run" else raw_cmd) or "manual")
+        cur_b = b_by_step.setdefault(st_k, [0, 0])
+        cur_b[0] += 1
+        cur_b[1] += int(e.get("secs") or 0)
 
-    h_counts = {}
+    h_counts, h_by_rule = {}, {}
     for e in hooks:
-        why = re.sub(r"`[^`]{1,40}`", "`<x>`", str(e.get("why") or "")).strip()[:85]
-        key = (str(e.get("who") or "?"), str(e.get("tool") or "?"), why)
+        raw_w = re.sub(r"^\[factory(?: evidence check)?\]\s*", "", str(e.get("why") or "")).strip()
+        rule = str(e.get("rule") or _classify_hook_rule(str(e.get("hook") or "guard"), raw_w))
+        h_by_rule[rule] = h_by_rule.get(rule, 0) + 1
+        why = _clip_words(re.sub(r"`[^`]{1,40}`", "`<x>`", raw_w), 130)
+        key = (str(e.get("who") or "?"), str(e.get("tool") or "?"), rule, why)
         h_counts[key] = h_counts.get(key, 0) + 1
     top_hooks = sorted(h_counts.items(), key=lambda kv: -kv[1])[:5]
 
     hotspots = []
-    if g_task and g_avg > 60:
-        hotspots.append(f"avg task gate is {g_avg:.0f}s (>60s) — consider fast gate.cmd (e.g. pytest -n auto / -m 'not slow') and full suite in gate.full.cmd")
+    eff_g_avg = g_recent_avg if has_recent_split else g_avg
+    if g_task and eff_g_avg > 60:
+        avg_lbl = f"recent 20 task gate avg is {g_recent_avg:.0f}s (all-time {g_avg:.0f}s, >60s)" if has_recent_split else f"avg task gate is {g_avg:.0f}s (>60s)"
+        hotspots.append(f"{avg_lbl} — consider fast gate.cmd (e.g. pytest -n auto / -m 'not slow') and full suite in gate.full.cmd")
     if g_dups:
         hotspots.append(f"{g_dups} duplicate gate run(s) on an already-stamped tree — check for redundant leader/builder gate reruns")
     tot_gfail = sum(g_fail_cls.values())
@@ -9098,15 +9347,20 @@ def telemetry_summary(root, since=None, until=None):
         hotspots.append(f"{non_code}/{tot_gfail} gate failures were kit/spec friction ({detail}), not code bugs")
     if b_wait >= 30:
         hotspots.append(f"box.sh spent {b_wait}s waiting on checkout locks — prefer disjoint worktrees for parallel builds")
-    for (who, tool, why), cnt in top_hooks:
+    for (who, tool, _rule, why), cnt in top_hooks:
         if cnt >= 3:
             hotspots.append(f"repeated hook refusal ({cnt}x {who} {tool}): {why}")
     conflicts = sum(1 for e in takes if e.get("outcome") == "conflict")
     if conflicts:
         hotspots.append(f"{conflicts} worktree take conflict(s) — check overlapping Owns/shared files in task graphs")
+    w_err = sum(1 for e in webs if e.get("verdict") == "ERROR")
+    if w_err >= 2:
+        hotspots.append(f"{w_err} web.sh ERROR run(s) — check Playwright/browser channel or localhost server startup")
 
+    win_left = (f"last {tail_n} events" if tail_n is not None and not since_label else (since_label or "all"))
+    feat_hdr = f" · feature: {feat_slug}" if feat_slug else ""
     lines = [f"# Kit telemetry: {Path(root).name}", "",
-             f"Window: {since or 'all'} .. {until or 'now'} · events: {len(evs)} ({TELEMETRY_LOG})", ""]
+             f"Window: {win_left} .. {until or 'now'}{feat_hdr} · events: {len(evs)} ({TELEMETRY_LOG})", ""]
     buckets = {"code": 0, "spec_scope": 0, "deps_security": 0, "env_harness": 0}
     for cls_k, cls_n in g_fail_cls.items():
         if cls_k == "code":
@@ -9123,19 +9377,39 @@ def telemetry_summary(root, since=None, until=None):
         btxt = (f" · failure buckets: code={buckets['code']}, spec_scope={buckets['spec_scope']}, "
                 f"deps_security={buckets['deps_security']}, env_harness={buckets['env_harness']}" if tot_gfail else "")
         stxt = f" · slowest: {slow_g.get('task')} ({slow_g.get('mode')}, {slow_g.get('secs')}s)" if slow_g else ""
-        lines.append(f"- **Gates:** {len(gates)} runs, {g_secs / 60:.1f} min total (avg task {g_avg:.0f}s{stxt}) · verdicts: {vtxt} · failure classes: {ctext}{btxt}"
+        rtxt = f", recent 20 avg {g_recent_avg:.0f}s" if has_recent_split else ""
+        lines.append(f"- **Gates:** {len(gates)} runs, {g_secs / 60:.1f} min total (avg task {g_avg:.0f}s{rtxt}{stxt}) · verdicts: {vtxt} · failure classes: {ctext}{btxt}"
                      + (f" · dup_tree={g_dups}" if g_dups else ""))
     if boxes:
-        lines.append(f"- **Box:** {len(boxes)} runs, {b_secs / 60:.1f} min total · lock wait: {b_wait}s · non-zero exits: {b_errs}")
+        step_parts = ", ".join(f"{k}={v[1] / 60:.1f}m ({v[0]})" for k, v in sorted(b_by_step.items(), key=lambda kv: (-kv[1][1], kv[0])))
+        step_txt = f" · by step: {step_parts}" if step_parts else ""
+        lines.append(f"- **Box:** {len(boxes)} runs, {b_secs / 60:.1f} min total · lock wait: {b_wait}s · non-zero exits: {b_errs}{step_txt}")
     if hooks:
-        lines.append(f"- **Hook blocks/refusals:** {len(hooks)} total")
-        for (who, tool, why), cnt in top_hooks:
-            lines.append(f"  - {cnt}x `{who}` `{tool}`: {why}")
+        r_sum = ", ".join(f"{k}={v}" for k, v in sorted(h_by_rule.items(), key=lambda kv: -kv[1]))
+        lines.append(f"- **Hook blocks/refusals:** {len(hooks)} total" + (f" ({r_sum})" if r_sum else ""))
+        for (who, tool, rule, why), cnt in top_hooks:
+            lines.append(f"  - {cnt}x `{who}` `{tool}` [{rule}]: {why}")
+    w_pass = sum(1 for e in webs if e.get("verdict") == "PASS")
+    w_fail = sum(1 for e in webs if e.get("verdict") == "FAIL")
+    w_shots = sum(int(e.get("shots") or 0) for e in webs)
+    w_secs = sum(int(e.get("secs") or 0) for e in webs)
+    v_pass = sum(1 for e in verifies if e.get("verdict") == "PASS")
+    v_fail = len(verifies) - v_pass
+    so_ok = sum(1 for e in sops if e.get("verdict") == "OK")
+    if webs or verifies or sops:
+        vparts = []
+        if webs:
+            vparts.append(f"web={len(webs)} (PASS={w_pass}, FAIL={w_fail}, ERROR={w_err}, shots={w_shots}, {w_secs}s)")
+        if verifies:
+            vparts.append(f"verify={len(verifies)} (PASS={v_pass}, fail={v_fail})")
+        if sops:
+            vparts.append(f"second-opinion={len(sops)} (OK={so_ok}, err={len(sops) - so_ok})")
+        lines.append("- **Verification & UI:** " + " · ".join(vparts))
     r_app = sum(1 for e in revs if e.get("verdict") == "APPROVE")
     r_chg = sum(1 for e in revs if e.get("verdict") == "CHANGES")
     r_waived = sum(1 for e in revs if e.get("verdict") == "WAIVED")
+    cp_fail = sum(1 for e in cprots if e.get("outcome") != "ok")
     if revs or takes or cprots:
-        cp_fail = sum(1 for e in cprots if e.get("outcome") != "ok")
         wtxt = f", WAIVED={r_waived}" if r_waived else ""
         lines.append(f"- **Reviews & merges:** reviews={len(revs)} (APPROVE={r_app}, CHANGES={r_chg}{wtxt}) · worktree takes={len(takes)} (conflicts={conflicts}) · commit-protected={len(cprots)} (fail={cp_fail})")
     t_secs = sorted(int(e.get("secs") or 0) for e in g_task)
@@ -9158,17 +9432,53 @@ def telemetry_summary(root, since=None, until=None):
     rev_rework_pct = f"{r_chg * 100 // len(revs)}%" if revs else "-"
     lines.append(f"- **SDLC health (speed & stability):** speed: median task gate {med_g}{cad_txt} · "
                  f"stability: task gate pass {t_pass_pct}, review rework {rev_rework_pct}, reverts={reverts}")
+    if unfiltered and len(evs) > 80:
+        lines.append("- **Tip:** scope to current work with `python scripts/factory.py telemetry --feature active` or `--last 7d`")
     if hotspots:
         lines += ["", "## Hotspots"] + [f"- HOTSPOT: {h}" for h in hotspots]
     status_line = (f"TELEMETRY=OK events={len(evs)} gate_runs={len(gates)} gate_min={g_secs / 60:.1f} "
                    f"box_runs={len(boxes)} hook_blocks={len(hooks)} hotspots={len(hotspots)}")
     lines.append(status_line)
-    compact = [l for l in lines if l.startswith(("- **Gates:", "- **Box:", "- **Hook blocks", "- **SDLC health", "- HOTSPOT:"))][:7]
+    compact = [l for l in lines if l.startswith(("- **Gates:", "- **Box:", "- **Hook blocks", "- **Verification", "- **SDLC health", "- HOTSPOT:"))][:7]
+    if as_json:
+        payload = {
+            "status": "OK",
+            "project": Path(root).name,
+            "window": {"since": win_left, "until": until or "now", "feature": feat_slug or None},
+            "events": len(evs),
+            "gates": {
+                "runs": len(gates), "total_sec": g_secs, "task_runs": len(g_task),
+                "task_avg_sec": round(g_avg, 1), "recent_20_task_avg_sec": round(g_recent_avg, 1) if g_task else 0.0,
+                "median_task_sec": t_secs[len(t_secs) // 2] if t_secs else None,
+                "dup_tree": g_dups, "verdicts": g_by_v, "failure_classes": g_fail_cls, "failure_buckets": buckets,
+                "slowest": {"task": slow_g.get("task"), "mode": slow_g.get("mode"), "secs": int(slow_g.get("secs") or 0)} if slow_g else None,
+            },
+            "box": {
+                "runs": len(boxes), "total_sec": b_secs, "wait_sec": b_wait, "errors": b_errs,
+                "by_step": {k: {"runs": v[0], "secs": v[1]} for k, v in sorted(b_by_step.items())},
+            },
+            "hooks": {
+                "total": len(hooks), "by_rule": h_by_rule,
+                "top": [{"count": cnt, "who": w, "tool": tl, "rule": rl, "why": wy} for (w, tl, rl, wy), cnt in top_hooks],
+            },
+            "verification": {
+                "web": {"runs": len(webs), "pass": w_pass, "fail": w_fail, "error": w_err, "shots": w_shots, "secs": w_secs},
+                "verify": {"runs": len(verifies), "pass": v_pass, "fail": v_fail},
+                "second_opinion": {"runs": len(sops), "ok": so_ok, "error": len(sops) - so_ok},
+            },
+            "reviews": {
+                "total": len(revs), "approve": r_app, "changes": r_chg, "waived": r_waived,
+                "takes": len(takes), "take_conflicts": conflicts, "commit_protected": len(cprots), "commit_protected_fail": cp_fail,
+            },
+            "sdlc": {"median_task_gate": med_g, "task_pass_pct": t_pass_pct, "review_rework_pct": rev_rework_pct, "reverts": reverts},
+            "hotspots": hotspots,
+        }
+        return json.dumps(payload, indent=2), compact, status_line, 0
     return "\n".join(lines), compact, status_line, 0
 
 
 def telemetry_cmd(root, argv):
-    """Inspect or clear `.tasks/telemetry.jsonl` (`telemetry [--since <date|base>] [--clear]`)."""
+    """Inspect or clear `.tasks/telemetry.jsonl` (`telemetry [--since <date|base>] [--until <date>] [--feature <slug|active>] [--last <Nd|Nh|N>] [--json] [--clear]`)."""
     if "--clear" in argv:
         tf = Path(root) / TELEMETRY_LOG
         n = len([l for l in read(tf).splitlines() if l.strip()]) if tf.is_file() else 0
@@ -9177,7 +9487,11 @@ def telemetry_cmd(root, argv):
         except OSError as e:
             return f"TELEMETRY=ERROR could not remove {TELEMETRY_LOG}: {e}", 1
         return f"TELEMETRY=CLEARED removed={n} file={TELEMETRY_LOG}", 0
-    msg, _, _, rc = telemetry_summary(root, since=opt(argv, "--since"), until=opt(argv, "--until"))
+    feat_opt = opt(argv, "--feature") or ("active" if "--active" in argv else None)
+    msg, _, _, rc = telemetry_summary(
+        root, since=opt(argv, "--since"), until=opt(argv, "--until"),
+        feature=feat_opt, last=opt(argv, "--last"), as_json="--json" in argv,
+    )
     return msg, rc
 
 
@@ -9274,7 +9588,7 @@ def stale_task_files(root, days):
         except OSError:
             continue
         rel = norm(p.relative_to(td))
-        if re.fullmatch(r"edits-[\w-]+\.json", rel):
+        if re.fullmatch(r"edits-[\w-]+\.json", rel) or re.fullmatch(r"web/\.auth-[\w.\-]+\.json", rel):
             if age > 86400:
                 out.append((p, rel, size))
         elif rx.search(rel) and age > days * 86400 and not in_progress(rel) and not is_cited(rel):

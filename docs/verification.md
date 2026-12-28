@@ -139,10 +139,14 @@ and the guard hook on reviewer spawns refuse a third round with `REVIEW=CAP_REAC
   `web-tester` against it. `bash scripts/web.sh check | shot <url> <name> | audit <url> <name>` runs an ephemeral,
   extension-free headless Chromium (Python or Node Playwright, whichever the host has; no Node needed in a Python box)
   on strict loopback URLs only (`http://127.0.0.1|localhost|[::1][:port]/...`, enforced by `web.sh` and by the guard).
-  Every non-loopback request is aborted, a dead proxy catches redirects away, and output stays inside `.tasks/web/`
-  (`audit` clears its folder first). `audit` ends with `WEB=PASS|FAIL|ERROR name=<n> shots=<n> errors=<n> overflow=<n>
-  broken_imgs=<n> dir=.tasks/web/<n>`; the tester's `WEB=` hand-back is checked against `.tasks/<name>.web.md`
-  (PASS/FAIL need `checked > 0`, PASS needs `shots > 0`). The shots feed `ui-reviewer` and the evidence page.
+  Declarative flags handle sign-in, session reuse, themes, UI states, and multi-route sweeps with zero custom host scripts:
+  `--login-url <loopback-url>`, `--fill "<sel>=<val>"`, `--click "<sel>"`, `--press <Key>`, `--save-auth <id>` / `--auth <id>`
+  (loopback-verified cookies + `localStorage` under `.tasks/web/.auth-<id>.json`), `--theme light|dark`, and `--paths /a,/b,...`
+  (audits up to 12 routes in one browser launch into `<slug>-<vp>.png`). Every non-loopback request is aborted, a dead
+  proxy catches redirects away, and output stays inside `.tasks/web/` (`audit` clears its folder first). `audit` ends with
+  `WEB=PASS|FAIL|ERROR name=<n> shots=<n> errors=<n> overflow=<n> broken_imgs=<n> dir=.tasks/web/<n>`; the tester's `WEB=`
+  hand-back is checked against `.tasks/<name>.web.md` (PASS/FAIL need `checked > 0`, PASS needs `shots > 0`). The shots feed
+  `ui-reviewer` and the evidence page.
 - **Contracts, not pixels:** static unit tests verify security and behavioral contracts (CSP, no external URLs, no
   `innerHTML`/XSS, API schemas, state logic), never exact CSS rules, pixel sizes, flex values, DOM card order or bans on
   self-hosted fonts; reviewers flag new ones as Important, and intake puts retiring old ones into a redesign's `Owns`.

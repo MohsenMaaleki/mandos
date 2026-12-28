@@ -1276,7 +1276,7 @@ else echo "SKIP install tests (no .factory/kit.json next to this selftest)"; fi
 # a real run when Docker is up (FACTORY_SELFTEST_NO_DOCKER=1 skips): hardened container, gate through the box, copy-out
 if [ -z "${FACTORY_SELFTEST_NO_DOCKER:-}" ] && docker info >/dev/null 2>&1; then
   TB="$(mktemp -d)"
-  trap 'git -C "$T" worktree remove --force "$LW" >/dev/null 2>&1; git -C "$T4" worktree remove --force "$T4-wt6" >/dev/null 2>&1; (cd "$TB" 2>/dev/null && bash scripts/box.sh rm >/dev/null 2>&1); rm -rf "$T" "$W2" "$LW" "$T4" "$T4-wt6" "$NK" "$PD" "$EX" "$TB"' EXIT
+  trap 'git -C "$T" worktree remove --force "$LW" >/dev/null 2>&1; git -C "$T4" worktree remove --force "$T4-wt6" >/dev/null 2>&1; (cd "$TB" 2>/dev/null && _bi="$(bash scripts/box.sh status 2>/dev/null | awk "/^image /{print \$2}")" && bash scripts/box.sh rm >/dev/null 2>&1 && [ -n "$_bi" ] && docker image rm "$_bi" >/dev/null 2>&1); rm -rf "$T" "$W2" "$LW" "$T4" "$T4-wt6" "$NK" "$PD" "$EX" "$TB"' EXIT
   cd "$TB" && git init -q -b main && git config user.email t@t && git config user.name t && git config core.autocrlf false
   mkdir -p scripts/box src .tasks && cp "$PLUG/scripts/gate.sh" "$PLUG/scripts/box.sh" scripts/ && cp "$PLUG/scripts/box/node.Dockerfile" scripts/box/
   echo '{"gate_attempts": 3, "box": "node", "box_memory": "1g", "box_timeout_min": 5, "box_copy_out": [".tasks/out"]}' > .factory.json
@@ -1284,7 +1284,8 @@ if [ -z "${FACTORY_SELFTEST_NO_DOCKER:-}" ] && docker info >/dev/null 2>&1; then
   printf 'const fs=require("fs"); fs.mkdirSync(".tasks/out",{recursive:true}); fs.writeFileSync(".tasks/out/r.txt","ran"); try{fs.symlinkSync("/etc/hostname",".tasks/out/link")}catch(e){} console.log("PASS test_box_works uid", process.getuid());\n' > test.js
   echo 'npm test' > scripts/gate.cmd; echo 'true' > scripts/gate.full.cmd; echo 'test -f package.json && test ! -e test.js && test -z "$(ls /cache)" && echo DEPS-OK' > scripts/gate.deps.cmd
   printf '# T21 - box demo     tier: T1   sec: S0   deps: -\nGoal: demo\nOwns: src/, test.js, package.json\nAcceptance -> check: - A1 runs -> test_box_works\n' > .tasks/T21.md
-  b="$(bash scripts/box.sh build 2>/dev/null | tail -1)"; case "$b" in BOX=OK*) ok ;; *) bad "box build: $b";; esac
+  b="$(bash scripts/box.sh build 2>/dev/null | tail -1)"; case "$b" in BOX=OK*image=mandos-box:*-node-*) ok ;; *) bad "box build: $b";; esac
+  bs="$(bash scripts/box.sh status 2>/dev/null)"; case "$bs" in *"project "*"volume  mandos-"*-work-*"volume  mandos-"*-cache-*"image   mandos-box:"*) ok ;; *) bad "box status readable names: $bs";; esac
   r="$(bash scripts/box.sh run 'id -u; touch /usr/x 2>/dev/null && echo RW || echo RO; node -e "fetch(\"http://example.com\").then(()=>console.log(\"NET\")).catch(()=>console.log(\"NO-NET\"))"' 2>&1)"
   case "$r" in *1000*RO*NO-NET*) ok ;; *) bad "box hardening (uid, read-only, offline): $(echo "$r" | tr '\n' ' ')";; esac
   # the gate installs only committed dependency files: package.json is new here, so the first gate stops for the leader
@@ -1369,7 +1370,7 @@ if [ -z "${FACTORY_SELFTEST_NO_DOCKER:-}" ] && docker info >/dev/null 2>&1; then
   printf 'const U=process.env.PROBE_URL;for(let i=0;i<60;i++){try{await fetch(U);break}catch{await new Promise(r=>setTimeout(r,1000))}}\nlet net="blocked";try{await fetch("https://example.com",{signal:AbortSignal.timeout(4000)});net="OPEN"}catch{}\nconst r=await fetch(U);console.log("api",r.status,"internet",net);process.exit(r.status===200&&net==="blocked"?0:1);\n' > .tasks/probe/svc.mjs
   echo '{"box": "node", "box_memory": "1g", "box_timeout_min": 5, "probe_mode": "services", "probe_start": "node server.js", "probe_setup": "echo migrated", "probe_services": ["db:5432=postgres:16-alpine POSTGRES_PASSWORD=test"]}' > .factory.json
   p="$(bash scripts/box.sh probe .tasks/probe/svc.mjs 2>&1)"; case "$p" in *"api 200 internet blocked"*) ok ;; *) bad "services probe: $(echo "$p" | tail -3 | tr '\n' ' ')";; esac
-  [ -z "$(docker ps -aq --filter name=factory-probe-)" ] && [ -z "$(docker network ls -q --filter name=factory-probe-)" ] && ok || bad "services probe left containers or a network behind"
+  [ -z "$(docker ps -aq --filter name=probe-)" ] && [ -z "$(docker network ls -q --filter name=probe-)" ] && ok || bad "services probe left containers or a network behind"
   # remote mode: production refused, the script can reach the approved host only
   echo '{"box": "node", "probe_mode": "remote", "probe_url": "https://api.example.com"}' > .factory.json
   p="$(bash scripts/box.sh probe .tasks/probe/svc.mjs 2>&1 | tail -1)"; case "$p" in BOX=ERROR*probe_prod_urls*) ok ;; *) bad "remote without a production list: $p";; esac
@@ -1404,7 +1405,10 @@ if [ -z "${FACTORY_SELFTEST_NO_DOCKER:-}" ] && docker info >/dev/null 2>&1; then
     [ ! -L dist/ro/leak ] && [ ! -e dist/ro/leak ] && { [ "$(cat dist/ro/a.js 2>/dev/null)" = js ] || case "$p" in *"link or a special file"*) [ ! -e dist/ro ];; *) false;; esac; } && ok || bad "a link in a folder the box left read-only: $(ls -la dist/ro 2>&1 | tr '\n' ' ') | $(echo "$p" | tail -1)"
     chmod -R u+rwx dist .tasks/box-out 2>/dev/null; rm -rf dist
   else echo "SKIP read-only box folder with a link (Windows has no such modes)"; fi
-  bash scripts/box.sh rm >/dev/null 2>&1; cd "$T"
+  _bi="$(bash scripts/box.sh status 2>/dev/null | awk '/^image /{print $2}')"
+  bash scripts/box.sh rm >/dev/null 2>&1
+  [ -n "$_bi" ] && docker image rm "$_bi" >/dev/null 2>&1 || true
+  cd "$T"
 else echo "SKIP box live test (Docker is not running)"; fi
 
 # the trust check: the kit's file list is one of the approved files, and the lock counts only as committed
@@ -3358,6 +3362,102 @@ assert run_hk(dict(inp, toolCall={"id": "2", "name": "write_file", "args": {"Pat
 assert "\"decision\": \"deny\"" in run_hk(dict(inp, toolCall={"id": "3", "name": "edit_file", "args": {"Path": f"{ad}/.system_generated/logs/transcript.jsonl", "Target": "a", "Replacement": "b"}}))
 assert "\"decision\": \"deny\"" in run_hk(dict(spoof, toolCall={"id": "4", "name": "edit_file", "args": {"Path": f"{home_fake}/Desktop/OtherRepo/file.py", "Target": "a", "Replacement": "b"}}))
 ' && ok || bad "agy artifactDirectoryPath allowlist and .system_generated / spoof protections failed"
+# 0.3.4 regressions: meaningful Docker names, declarative web.sh auth/multi-route/actions + guard, scoped telemetry (--feature/--last/--json, box steps, recent-20 hotspot), review_note legacy untagged row isolation
+bn="$(
+  ROOT="/work/My_Sample.App--v2" NAME="node" IMG_H="42f0215199aa0011" SLUG_H="a1b2c3d4e5f60718" BOX_TASK="T04" BOX_STEP="gate"
+  eval "$(sed -n '/^PROJ=/,/^box_cname()/p' "$PLUG/scripts/box.sh")"
+  printf '%s|%s|%s|%s|%s' "$PROJ" "$IMG" "$VW_NEW" "$VC_NEW" "$(box_cname "$BSTEP" 999)"
+)"
+[ "$bn" = "my-sample-app-v2|mandos-box:my-sample-app-v2-node-42f02151|mandos-my-sample-app-v2-work-a1b2c3|mandos-my-sample-app-v2-cache-a1b2c3|mandos-my-sample-app-v2-t04-gate-999" ] \
+  && ok || bad "0.3.4 readable Docker image/volume/container names: $bn"
+# web.sh declarative --login-url, --fill (attribute selector + 2-arg), --click, --press, --theme, --paths, --save-auth/--auth + guard
+TW4="$(mktemp -d)"; git -C "$TW4" init -q; mkdir -p "$TW4/scripts" "$TW4/.tasks"; cp "$PLUG/scripts/web.sh" "$TW4/scripts/"
+cat > "$TW4/stub.sh" <<'STUB'
+echo "$*" >> "$(dirname "$0")/calls.log"
+[ "$1" = check ] && exit 0
+tmpl="$3"; IFS=, read -r -a vps <<< "$4"
+for vp in "${vps[@]}"; do f="$(printf '%s' "$tmpl" | sed "s/{vp}/$vp/")"; echo png > "$f"
+  echo "SHOT $f console=0 pageerr=0 failed=0 blocked=0 overflow=0 broken=0 unlabeled=0"; done
+STUB
+wb4() { ( cd "$TW4" && WEB_PLAYWRIGHT_CMD="bash $TW4/stub.sh" bash scripts/web.sh "$@" 2>&1 ); }
+o="$(wb4 audit http://127.0.0.1:3000/app dash --login-url http://127.0.0.1:3000/login --fill 'input[name=email]=demo@local.test' --fill '#pw' 's=1' --click "button:has-text('Sign in')" --press Escape --theme dark --paths '/,/settings/profile,/items?tab=1' --save-auth s1 | tail -1)"
+[ "$o" = "WEB=PASS name=dash shots=6 errors=0 overflow=0 broken_imgs=0 dir=.tasks/web/dash" ] \
+  && [ -f "$TW4/.tasks/web/dash/root-1440x900.png" ] \
+  && [ -f "$TW4/.tasks/web/dash/settings-profile-390x844.png" ] \
+  && [ -f "$TW4/.tasks/web/dash/items-tab-1-1440x900.png" ] \
+  && [ -f "$TW4/.tasks/web/.auth-s1.json" ] \
+  && grep -q '"ev":"web","cmd":"audit","name":"dash","verdict":"PASS"' "$TW4/.tasks/telemetry.jsonl" \
+  && ok || bad "0.3.4 web.sh authenticated multi-route audit: $o"
+o="$(wb4 shot http://127.0.0.1:3000/items modal-a1 --auth s1 --click 'button[data-open=1]' --theme light | tail -1)"
+case "$o" in "WEB=PASS name=modal-a1 shots=1"*"file=.tasks/web/modal-a1.png") ok ;; *) bad "0.3.4 web.sh shot with --auth: $o";; esac
+for bad_args in \
+  "audit http://127.0.0.1:3000/ d --login-url https://evil.example/login" \
+  "audit http://127.0.0.1:3000/ d --paths //evil.example/x" \
+  "audit http://127.0.0.1:3000/ d --paths settings" \
+  "shot http://127.0.0.1:3000/ s --theme neon" \
+  "shot http://127.0.0.1:3000/ s --auth missing_id"; do
+  # shellcheck disable=SC2086
+  o="$(wb4 $bad_args)"; rc=$?
+  case "$rc:$o" in 3:*WEB=ERROR*) ok ;; *) bad "web.sh should reject '$bad_args': $rc $o";; esac
+done
+rm -rf "$TW4"
+allowed "$(AG 1 Bash "$(gb "bash scripts/web.sh audit http://127.0.0.1:3000 dash --login-url http://127.0.0.1:3000/login --fill \"input[name=email]=a@b.co\" --fill \"#pw\" \"p=1\" --click \"button:has-text('Sign in')\" --press Escape --theme dark --paths /,/settings --save-auth s1")" web-tester)" "web-tester uses declarative login + paths + selectors with colon"
+allowed "$(AG 1 Bash "$(gb "bash scripts/web.sh shot http://localhost:5173/items s1 --auth s1 --click \"button:has-text('New')\"")" web-tester)" "web-tester reuses saved auth and selector with colon"
+denied  "$(AG 1 Bash "$(gb "bash scripts/web.sh audit http://127.0.0.1:3000 dash --login-url https://evil.example/login")" web-tester)" "web-tester external --login-url denied"
+denied  "$(AG 1 Bash "$(gb "bash scripts/web.sh audit http://127.0.0.1:3000 dash --login-url evil.example/login")" web-tester)" "web-tester scheme-less --login-url denied"
+denied  "$(AG 1 Bash "$(gb "bash scripts/web.sh audit http://127.0.0.1:3000 dash --paths //evil.example/x")" web-tester)" "web-tester protocol-relative --paths denied"
+denied  "$(AG 1 Bash "$(gb "bash scripts/web.sh shot http://127.0.0.1:3000 s --save-auth ../escape")" web-tester)" "web-tester traversal --save-auth denied"
+# review_note() ignores ancient pre-0.1.2 untagged rows once repo has moved on to tagged features
+rm -f .tasks/reviews.log .tasks/telemetry.jsonl .tasks/T01.review.md
+old_t="$(git write-tree)"
+cat > .tasks/reviews.log <<RLOG
+2026-11-01T00:00:00 .tasks/T01.review.md CHANGES $old_t
+2026-11-01T00:10:00 .tasks/T01.review.md APPROVE $old_t
+2026-12-10T00:00:00 .tasks/T01.review.md CHANGES $old_t feat=feat-prev
+RLOG
+printf 'Feature: feat-cur\nPhase: build\n' > .tasks/STATE.md
+printf '# T01 review\nVERDICT: APPROVE\n' > .tasks/T01.review.md
+fa review-record .tasks/T01.review.md >/dev/null
+grep -q '"ev":"review".*"kind":"review".*"verdict":"APPROVE".*"round":1.*"feat":"feat-cur"' .tasks/telemetry.jsonl \
+  && ok || bad "review_note should record round=1 and feat=feat-cur without counting pre-0.1.2 untagged rows: $(cat .tasks/telemetry.jsonl)"
+# scoped telemetry (--feature, --last, --json), box step breakdown, verification & UI line, word-boundary hook why, recent-20 hotspot window
+"$PYC" -I -B - <<'PY' && ok || bad "0.3.4 telemetry scoping, JSON output, box steps, and recent-20 hotspot window failed"
+import json, sys
+from pathlib import Path
+sys.path.insert(0, "scripts"); import factory
+root = Path(".").resolve()
+rows = [
+    {"ts": "2026-12-01T10:00:00Z", "ev": "gate", "task": "T01", "mode": "task", "verdict": "PASS", "class": "ok", "secs": 180, "attempt": 1, "feat": "feat-old"},
+    {"ts": "2026-12-01T10:10:00Z", "ev": "gate", "task": "T02", "mode": "task", "verdict": "PASS", "class": "ok", "secs": 160, "attempt": 1, "feat": "feat-old"},
+]
+for i in range(20):
+    rows.append({"ts": f"2026-12-28T11:{i:02d}:00Z", "ev": "gate", "task": f"T{i+10:02d}", "mode": "task", "verdict": "PASS", "class": "ok", "secs": 20, "attempt": 1, "feat": "feat-cur"})
+rows += [
+    {"ts": "2026-12-28T11:30:00Z", "ev": "box", "cmd": "run", "step": "gate", "task": "T10", "rc": 0, "secs": 120, "wait_s": 0, "sync_out": 0, "feat": "feat-cur"},
+    {"ts": "2026-12-28T11:31:00Z", "ev": "box", "cmd": "install", "step": "install", "task": "T10", "rc": 0, "secs": 6, "wait_s": 0, "sync_out": 0, "feat": "feat-cur"},
+    {"ts": "2026-12-28T11:32:00Z", "ev": "web", "cmd": "audit", "name": "feat-cur", "verdict": "PASS", "secs": 8, "shots": 4, "errors": 0, "overflow": 0, "broken": 0},
+    {"ts": "2026-12-28T11:33:00Z", "ev": "verify", "name": "feat-cur", "verdict": "PASS", "rc": 0, "secs": 12, "artifacts": 2, "boxed": True, "feat": "feat-cur"},
+    {"ts": "2026-12-28T11:34:00Z", "ev": "hook", "hook": "guard", "who": "implementer", "tool": "Bash", "rule": "strict_box_host",
+     "why": "`pytest` would run project code on this machine. This repo has a box: use `bash scripts/box.sh run \"<cmd>\"` (tests, scripts, builds; offline) or `bash scripts/gate.sh <ID>`.", "feat": "feat-cur"},
+]
+(root / ".tasks" / "telemetry.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+all_txt, rc = factory.telemetry_cmd(root, [])
+assert rc == 0 and "recent 20 avg 20s" in all_txt and "HOTSPOT:" not in all_txt, all_txt
+assert "by step: gate=2.0m (1), install=0.1m (1)" in all_txt, all_txt
+assert "**Verification & UI:** web=1 (PASS=1" in all_txt and "verify=1 (PASS=1" in all_txt, all_txt
+assert "[strict_box_host]:" in all_txt, all_txt
+old_txt, rc = factory.telemetry_cmd(root, ["--feature", "feat-old"])
+assert rc == 0 and "HOTSPOT: avg task gate is 170s (>60s)" in old_txt, old_txt
+act_txt, rc = factory.telemetry_cmd(root, ["--feature", "active"])
+assert rc == 0 and "feature: feat-cur" in act_txt and "events: 25" in act_txt, act_txt
+js_txt, rc = factory.telemetry_cmd(root, ["--last", "5", "--json"])
+assert rc == 0, js_txt
+jd = json.loads(js_txt)
+assert jd["status"] == "OK" and jd["events"] == 5 and jd["box"]["by_step"]["gate"]["runs"] == 1 and jd["verification"]["web"]["shots"] == 4, jd
+err_txt, rc = factory.telemetry_cmd(root, ["--last", "bogus"])
+assert rc == 2 and err_txt.startswith("TELEMETRY=ERROR"), (rc, err_txt)
+PY
+rm -f .tasks/reviews.log .tasks/telemetry.jsonl .tasks/T01.review.md .tasks/STATE.md
 cd "$T"; rm -rf "$TA"
 
 echo "selftest: $pass passed, $failn failed"

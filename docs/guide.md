@@ -286,8 +286,8 @@ code generation steps.
 "box_deps_ignore": ["requirements-gpu.txt"]  host-only dependency files ignored by box install and per-task gate DEPS_CHANGED
 "ship_mode": "local"                 optional: skip git push / gh pr create (or auto-fallback on read-only remotes) and write .tasks/<feature>.pr.md
 ```
-`bash scripts/box.sh build | install | net "<cmd>" | audit "<cmd>" | run "<cmd>" | probe <script> | check | shell | status | rm | gc`. `run` is offline,
-read-only, non-root, no capabilities. Dependencies (node_modules, .venv) live in a volume per checkout; `factory.py
+`bash scripts/box.sh build | install | net "<cmd>" | audit "<cmd>" | run "<cmd>" | probe <script> | check | shell | status [--all] | ps | rm | gc`. `run` is offline,
+read-only, non-root, no capabilities. Images (`mandos-box:<project>-<stack>-<hash8>`), volumes (`mandos-<project>-work|cache-<hash6>`, with automatic fallback to existing `factory-work|cache-*` volumes), and running containers (`mandos-<project>[-<task>]-<step>-<pid>`) carry human-readable names and `mandos.*` Docker labels so Docker Desktop and `box.sh status` / `ps` show what is running at a glance. Dependencies (`node_modules`, `.venv`) live in a volume per checkout; `factory.py
 take` removes a worktree's volumes with the worktree (`gc` cleans the rest). Changing a Dockerfile rebuilds the image
 on the next run. Don't bump a base image until its release is two weeks old; bump tag and digest together.
 
@@ -644,7 +644,7 @@ The steps in short; `kit/INSTALL.md` in the mandos repository has them in full, 
 7. `bash scripts/selftest.sh`: 1600+ checks (the box part runs only with Docker up; on macOS it needs GNU
    sed and date first on PATH, `brew install gnu-sed coreutils`; the kit's other scripts don't). Rerun after any edit to these
    files and after Claude Code updates. Then `python scripts/factory.py doctor` -> `DOCTOR=PASS` (checks hooks — both negative stamp-write denial and positive benign agent `git status` — instruction-file path drift, third-party hooks/plugins outside repo trust, Docker, and gate speed; WARN lines say
-   what is optional or worth fixing). `python scripts/factory.py telemetry` breaks down gate failures into 4 root-cause buckets (`code`, `spec_scope`, `deps_security`, `env_harness`) alongside a two-number SDLC speed & stability summary.
+   what is optional or worth fixing). `python scripts/factory.py telemetry [--feature <slug|active>] [--last <Nd|Nh|N>] [--json]` breaks down gate failures into 4 root-cause buckets (`code`, `spec_scope`, `deps_security`, `env_harness`), Docker `box` time by step (`gate`, `full`, `red`, `install`, `audit`, `verify`, `manual`), web/verify runs, rule-tagged hook refusals, and a two-number SDLC speed & stability summary (scoping gate-speed hotspots to the recent 20 runs so fixed bottlenecks clear automatically).
 8. Start the emulator (or plug in the phone), then `bash scripts/adb.sh device` and `bash scripts/adb.sh ui` to check it works.
 9. Questions: install the `question-timeout` mod once per machine (INSTALL.md step 9) to get the click dialog
    with a time limit; without it the leader asks in plain text with a timer. `question_timeout_min` sets the wait
