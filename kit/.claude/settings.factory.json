@@ -118,7 +118,7 @@
       "Bash(bash scripts/adb.sh unlock --force*)" ],
     "deny": [
       "Edit(.tasks/.gate-pass)", "Edit(.tasks/.deps-ok)", "Edit(.tasks/probe/.approved)", "Edit(.husky/**)", "Edit(.factory/trust.json)", "Edit(.factory/skills.json)", "Edit(.githooks/**)", "Edit(.github/workflows/**)", "Edit(.claude/settings.json)",
-      "Edit(.claude/agents/**)", "Edit(.claude/skills/**)", "Edit(.agents/**)", "Edit(.agent/**)", "Edit(.gemini/**)", "Edit(.mcp.json)", "Edit(.factory/kit.json)", "Edit(.factory/leader.md)", "Edit(scripts/gate.sh)",
+      "Edit(.claude/agents/**)", "Edit(.claude/skills/**)", "Edit(.agents/**)", "Edit(.agent/**)", "Edit(.gemini/**)", "Edit(.cursor/**)", "Edit(.opencode/**)", "Edit(.codex/**)", "Edit(.mcp.json)", "Edit(.factory/kit.json)", "Edit(.factory/leader.md)", "Edit(scripts/gate.sh)",
       "Edit(scripts/box.sh)", "Edit(scripts/box/**)", "Edit(scripts/factory.py)", "Edit(scripts/hook.sh)", "Edit(scripts/adb.sh)", "Edit(scripts/device.sh)", "Edit(scripts/web.sh)",
       "Edit(scripts/launch-leader.sh)", "Edit(scripts/selftest.sh)", "Edit(.factory.local.json)", "Edit(.claude/settings.local.json)",
       "Bash(git push --force*)", "Bash(git push -f*)", "Bash(git commit --no-verify*)", "Bash(git commit -n *)",

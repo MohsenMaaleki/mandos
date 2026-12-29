@@ -3,14 +3,14 @@
 
   <p>
     <strong>A deterministic gate &amp; workflow kit for AI coding agents.</strong><br />
-    Works with <strong>Claude Code</strong>, <strong>Antigravity (<code>agy</code> CLI / IDE)</strong>, <strong>Codex</strong>, <strong>Gemini CLI</strong>, <strong>Cursor</strong>, or any agent that reads <code>AGENTS.md</code> — solo or side-by-side in one repo.
+    Works with <strong>Claude Code</strong>, <strong>Antigravity (<code>agy</code> CLI / IDE)</strong>, <strong>Codex</strong>, <strong>OpenCode</strong>, <strong>Gemini CLI</strong>, <strong>Cursor</strong>, or any agent that reads <code>AGENTS.md</code> — solo or side-by-side in one repo.
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-0.3.4-0B63CE?style=flat-square" alt="Version 0.3.4" />
-    <img src="https://img.shields.io/badge/agents-Claude%20%C2%B7%20agy%20%C2%B7%20Codex%20%C2%B7%20Gemini%20%C2%B7%20Cursor-1E293B?style=flat-square" alt="Agents: Claude, agy, Codex, Gemini, Cursor" />
+    <img src="https://img.shields.io/badge/version-0.3.5-0B63CE?style=flat-square" alt="Version 0.3.5" />
+    <img src="https://img.shields.io/badge/agents-Claude%20%C2%B7%20agy%20%C2%B7%20Codex%20%C2%B7%20OpenCode%20%C2%B7%20Gemini%20%C2%B7%20Cursor-1E293B?style=flat-square" alt="Agents: Claude, agy, Codex, OpenCode, Gemini, Cursor" />
     <img src="https://img.shields.io/badge/box__mode-ship%20%C2%B7%20strict%20%C2%B7%20off-0F766E?style=flat-square" alt="Box modes: ship, strict, off" />
-    <img src="https://img.shields.io/badge/self--tests-1%2C600%2B%20passing-059669?style=flat-square" alt="1,600+ self-tests passing" />
+    <img src="https://img.shields.io/badge/self--tests-1%2C700%2B%20passing-059669?style=flat-square" alt="1,700+ self-tests passing" />
     <img src="https://img.shields.io/badge/license-MIT-334155?style=flat-square" alt="License: MIT" />
   </p>
 
@@ -61,9 +61,9 @@ python scripts/factory.py trust && python scripts/factory.py trust --accept
 This keeps `.claude/` intact while generating `AGENTS.md`, portable `.agents/skills/factory-*/SKILL.md` (auto-refreshed on every `upgrade --apply`), and `.agents/hooks.json` protojson `PreToolUse` + `SessionStart` hooks.
 
 <details>
-<summary><strong>Standalone Antigravity (<code>agy</code> CLI), Codex, Gemini CLI, Cursor, or Level 1 <code>--gate-only</code> adoption</strong></summary>
+<summary><strong>Standalone Antigravity (<code>agy</code> CLI), Codex, OpenCode, Gemini CLI, Cursor, or Level 1 <code>--gate-only</code> adoption</strong></summary>
 
-1. Create `.factory.json` in your target repo (`"harness"`: `agy` | `codex` | `gemini` | `cursor` | `generic`, `"box"`: `node` | `python`, `"box_mode"`: `ship` | `strict` | `off`):
+1. Create `.factory.json` in your target repo (`"harness"`: `agy` | `codex` | `opencode` | `gemini` | `cursor` | `generic`, `"box"`: `node` | `python`, `"box_mode"`: `ship` | `strict` | `off`):
    ```json
    { "harness": "agy", "box": "node", "box_mode": "ship", "models_preset": "balanced", "gate_attempts": 3 }
    ```
@@ -125,7 +125,7 @@ Start with a lightweight commit/CI safety net or install the full multi-agent fa
 | Level | Install / upgrade flag | What you get | Works with |
 |---|---|---|---|
 | **1. Safety Net** *(Crawl — 16 files)* | `--gate-only` (`--tier gate`) | Stamped `gate.sh`, `.githooks/`, `box.sh`, CI workflow, `doctor` & `trust` (pairs well with `"gate_observe_until"`) | **Any workflow or coding agent** |
-| **2. Core Kit** *(Walk — 26 files)* | `--core-only` (`--tier core`) | Adds `AGENTS.md` adapter, portable `.agents/skills/`, optional `.agents/hooks.json` (`agy`), specs & `Owns:` scope checks, blast-radius `review-pack`, `review-record`, `carry`, `web.sh`, `device.sh` | **Antigravity (`agy`), Codex, Gemini CLI, Cursor, or any agent** |
+| **2. Core Kit** *(Walk — 26 files)* | `--core-only` (`--tier core`) | Adds `AGENTS.md` adapter, portable `.agents/skills/`, multi-harness hooks (`.agents/hooks.json` for `agy`, Gemini CLI, Cursor, OpenCode & `FACTORY_AGENT_ROLE`), specs & `Owns:` scope checks, blast-radius `review-pack`, `review-record`, `carry`, `web.sh`, `device.sh` | **Antigravity (`agy`), Codex, OpenCode, Gemini CLI, Cursor, or any agent** |
 | **3. Full Factory** *(Run — 50 files, default)* | *(default)* (`--tier full`) | Adds 9 Claude Code subagents, `/factory-*` slash skills, parallel worktrees, fail-closed `PreToolUse` guard hooks, and optional UI mods (pairs side-by-side with `adapter agy --write --hooks`) | **Claude Code (alone or side-by-side with `agy` / Codex)** |
 
 > Every harness gets the exact same gate, `Owns:` check, Docker modes, git hooks (including `.tasks/*.review.md` verdict enforcement), and CI wall — see [`docs/harnesses.md`](docs/harnesses.md).
@@ -195,7 +195,7 @@ Cheapest and most deterministic checks run first — each layer catches what the
 
 Presets map 12 roles to abstract capability tiers (`frontier`, `strong`, `fast`) resolved for your configured `"harness"`:
 
-| Tier | `claude` | `agy` *(Antigravity)* | `codex` / `gemini` / `cursor` / `generic` |
+| Tier | `claude` | `agy` *(Antigravity)* | `codex` / `opencode` / `gemini` / `cursor` / `generic` |
 |---|---|---|---|
 | **`frontier`** | `fable` | `neon` *(Gemini 4 Neon)* | `frontier` *(flagship model)* |
 | **`strong`** | `opus` | `carbon` *(Gemini 4 Carbon)* | `strong` *(primary coding model)* |
@@ -227,7 +227,7 @@ Start with [`docs/guide.md`](docs/guide.md), or jump straight to a topic:
 
 | Guide | What it covers |
 |---|---|
-| [`docs/harnesses.md`](docs/harnesses.md) | Antigravity (`agy` CLI / IDE), side-by-side dual-harness repos, `.agents/hooks.json`, Codex, Gemini CLI, and Cursor |
+| [`docs/harnesses.md`](docs/harnesses.md) | Antigravity (`agy` CLI / IDE), side-by-side dual-harness repos, `.agents/hooks.json`, Codex, OpenCode, Gemini CLI, and Cursor |
 | [`docs/verification.md`](docs/verification.md) | Invariants, fail-first `--red`, lean review loop (`carry`, `review-waive`, `review-record`), blast-radius pack, reviewer evals |
 | [`docs/design-review.md`](docs/design-review.md) | Architecture audits, version-checked specs, decision records, official-doc research |
 | [`docs/independence.md`](docs/independence.md) | Critical leader, blind challenger, overruling tradeoffs, kit notes, and `tidy` |
@@ -240,11 +240,11 @@ Start with [`docs/guide.md`](docs/guide.md), or jump straight to a topic:
 
 ## Testing status & Roadmap
 
-- **Verified end-to-end:** **Claude Code** (daily use on Windows + Docker + web/mobile), **Google Antigravity (`agy` CLI `1.5+` / App / IDE) & Gemini** (standalone + side-by-side dual-harness, protojson hooks, Docker box, `--red`, adversarial gates, clean export), and **Linux CI** (Python 3.9 & 3.12 + Docker, **1,600+ self-tests passing**).
-- **Still to test live:** **Codex CLI**, **Cursor**, and **macOS** live Docker runs.
+- **Verified end-to-end:** **Claude Code** (daily use on Windows + Docker + web/mobile), **Google Antigravity (`agy` CLI `1.5+` / App / IDE) & Gemini** (standalone + side-by-side dual-harness, protojson subagent hooks, Docker box, `--red`, adversarial gates, clean export), and **Linux CI** (Python 3.9 & 3.12 + Docker, **1,700+ self-tests passing**).
+- **Still to test live:** **Codex CLI**, **OpenCode**, **Cursor**, and **macOS** live Docker runs.
 - **Next on the roadmap:** Package cooldown defaults, optional OS/microVM sandboxes alongside Docker, and deeper non-Claude adapters.
 
 ---
 
-**Status:** `0.3.4` — used daily, actively evolving · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md)  
+**Status:** `0.3.5` — used daily, actively evolving · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md)  
 **License:** MIT — see [LICENSE](LICENSE).

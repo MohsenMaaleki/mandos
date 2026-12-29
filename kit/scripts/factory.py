@@ -9,7 +9,7 @@
   python factory.py upgrade <new-kit-dir> [--apply] [--gate-only | --core-only | --tier <gate|core|full>] [--harness <name>]
                                                      update unchanged kit files; locally changed ones get <file>.new
   python factory.py adapter [<harness>] [--write] [--hooks]
-                                                     render or write AGENTS.md + portable .agents/skills/ (+ optional .agents/hooks.json; claude|agy|codex|gemini|cursor|generic)
+                                                     render or write AGENTS.md + portable .agents/skills/ (+ optional .agents/hooks.json; claude|agy|codex|opencode|gemini|cursor|generic)
   python factory.py check-owns <ID>                  OWNS=OK|FAIL: verify dirty files match .tasks/<ID>.md Owns (used by gate.sh)
   python factory.py check-commit <msg-file>          verify review validity for a commit message carrying a task ID (used by commit-msg hook)
   python factory.py log-session --role <r> --in <n> --out <n> [--task <ID>] [--model <m>] [--wall <sec>] [--fix]
@@ -95,6 +95,22 @@ TASK_COMMIT_RE = re.compile(r"^(?:[a-z]+(?:\([^)]*\))?!?:\s*)?(T\d{2,}|[A-Za-z][
 ROW_RE = re.compile(r"^\s*\|?\s*((?:T\d{2,}|[A-Za-z][A-Za-z0-9]*-\d+))\s*\|")
 # A task, feature or proof name that becomes part of a path under .tasks/: never `.`, `..`, a slash or a backslash
 NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-]*$")
+RESERVED_TASK_IDS = {"adhoc", "precommit", "premerge", "init"}
+_NON_TASK_MDS = {"AUTOPILOT", "STATE", "DECISIONS", "REALITY", "TODO", "LAUNCH", "CARRY", "ADHOC", "PRECOMMIT", "PREMERGE", "INIT"}
+
+
+def is_task_id(root, tid):
+    """True when `tid` names a real task: matches `T01` / `FIX-01`, or has `.tasks/<tid>.md` on disk (and is not a spec slug or reserved gate ID)."""
+    s = str(tid or "").strip()
+    if not NAME_OK.match(s) or s.lower() in RESERVED_TASK_IDS or s.upper() in _NON_TASK_MDS:
+        return False
+    if re.fullmatch(r"T\d{2,}[A-Za-z0-9]*|[A-Za-z][A-Za-z0-9]*-\d+[A-Za-z0-9]*", s):
+        return True
+    if root is not None:
+        tf = Path(root) / ".tasks" / f"{s}.md"
+        sf = Path(root) / "docs" / "specs" / f"{s}.md"
+        return tf.is_file() and not sf.is_file()
+    return False
 
 
 def read(p):
@@ -272,14 +288,16 @@ CITE_RE = re.compile(r"`([\w./\-]+\.\w+)(?::(\d+))?`")
 
 
 def parse_owns(text, strip_slash=False):
-    """Paths from an Owns field: strips parenthetical notes like `config.py (defaults only)` while keeping route groups like `app/(tabs)/home.tsx`."""
-    cleaned = re.sub(r"\s+\([^()]*\)", "", text or "")
+    """Paths from an Owns field (inline comma/semicolon list or multi-line bullets): strips parenthetical notes like
+    `config.py (defaults only)` and trailing ` — note` comments while keeping route groups like `app/(tabs)/home.tsx`."""
+    cleaned = re.sub(r"[ \t]+\([^()\n]*\)", "", text or "")
     out = []
-    for o in re.split(r"[,;]\s*|\s{2,}", cleaned):
-        o = o.strip().strip("`")
+    for o in re.split(r"[,;\n][ \t]*|[ \t]{2,}", cleaned):
+        o = re.sub(r"^(?:[-*+][ \t]+|\d+\.[ \t]+)", "", o.strip())
+        o = re.split(r"[ \t]+(?:—|--)[ \t]+", o, maxsplit=1)[0].strip().strip("`").strip()
         if strip_slash:
             o = o.rstrip("/")
-        if o and o not in ("-", "—"):
+        if o and o not in ("-", "—", "(none)", "none"):
             out.append(o)
     return out
 
@@ -407,7 +425,7 @@ def lint(path):
 
 # ------------------------------------------------------------------ hooks
 
-PROTECTED = (".githooks/", ".husky/", ".github/", ".claude/", ".agents/", ".agent/", ".gemini/", ".factory/", ".impeccable/", ".mcp.json", ".gitignore", ".gitattributes", ".factory.json",
+PROTECTED = (".githooks/", ".husky/", ".github/", ".claude/", ".agents/", ".agent/", ".gemini/", ".cursor/", ".opencode/", ".codex/", ".factory/", ".impeccable/", ".mcp.json", ".gitignore", ".gitattributes", ".factory.json",
              ".factory.local.json",
              "scripts/gate.sh", "scripts/gate.cmd", "scripts/gate.full.cmd", "scripts/gate.deps.cmd", "scripts/gate.model.cmd", "scripts/verify.cmd", "scripts/box.sh", "scripts/box/",
              "scripts/factory.py", "scripts/hook.sh", "scripts/adb.sh", "scripts/device.sh", "scripts/web.sh", "scripts/launch-leader.sh", "scripts/selftest.sh", ".git/", ".semgrepignore", ".gitleaksignore",
@@ -512,6 +530,15 @@ def git_cwd_refusal(root, dirs):
     return None
 
 
+_BOX_RUN_PFX_RE = re.compile(
+    r"(?:(?:\"[A-Za-z0-9_ ./:\\()-]*?[/\\](?:bash|sh)(?:\.exe)?\""
+    r"|'[A-Za-z0-9_ ./:\\()-]*?[/\\](?:bash|sh)(?:\.exe)?'"
+    r"|(?:[A-Za-z0-9_./:\\-]+[/\\])?(?:bash|sh)(?:\.exe)?)[ \t]+)?"
+    r"(?:\./)?scripts/box\.sh[ \t]+run(?=[ \t])",
+    re.I,
+)
+
+
 def mask_box_run(cmd):
     """Replace the inert quoted command argument of a top-level `[bash|sh] [./]scripts/box.sh run "<inner>"` with `Q` so
     host segment/path checks don't misread commands that execute inside the offline container (e.g. `box.sh run "a && pytest"`).
@@ -538,19 +565,8 @@ def mask_box_run(cmd):
             out.append(cmd[i:] if j < 0 else cmd[i:j])
             i = n if j < 0 else j
             continue
-        if c in "'\"":
-            q = c
-            out.append(c)
-            i += 1
-            at_start = word_start = False
-            continue
-        if c == "\\" and i + 1 < n:
-            out.append(cmd[i:i + 2])
-            i += 2
-            at_start = word_start = False
-            continue
         if at_start and c not in " \t":
-            m = re.match(r"(?:(?:bash|sh)[ \t]+)?(?:\./)?scripts/box\.sh[ \t]+run(?=[ \t])", cmd[i:])
+            m = _BOX_RUN_PFX_RE.match(cmd[i:])
             if m:
                 out.append(m.group(0))
                 i += m.end()
@@ -579,6 +595,17 @@ def mask_box_run(cmd):
                             continue
                 word_start = True
                 continue
+        if c in "'\"":
+            q = c
+            out.append(c)
+            i += 1
+            at_start = word_start = False
+            continue
+        if c == "\\" and i + 1 < n:
+            out.append(cmd[i:i + 2])
+            i += 2
+            at_start = word_start = False
+            continue
         out.append(c)
         if c in ";|&(\n":
             at_start = word_start = True
@@ -691,11 +718,12 @@ def _git_args_refusal(a, root, dirs=None):
     return (sub + " " + " ".join(rest[:1])).strip()
 
 
-GATE_LINE = re.compile(r"^GATE=(PASS|FAIL|ERROR|NOT RUN) files=\d+ deviations=(none|\.tasks/[\w.\-]+\.notes\.md) task=([\w.\-]+)$")
-VERDICT_LINE = re.compile(r"^VERDICT=(APPROVE|CHANGES) findings=(\d+) file=(\.tasks/[\w.\-]+\.md)$")
-DEVICE_LINE = re.compile(r"^DEVICE=(PASS|FAIL|ERROR) checked=(\d+) failed=\S+ bundle=(\S+) file=(\.tasks/[\w.\-]+\.device\.md)$")
-WEB_LINE = re.compile(r"^WEB=(PASS|FAIL|ERROR) checked=(\d+) failed=\S+ shots=(\d+) file=(\.tasks/[\w.\-]+\.web\.md)$")
-SURVEY_LINE = re.compile(r"^SURVEY=DONE file=(\.tasks/[\w.\-]+\.md)$")
+_TRAIL_NOTE = r"(?:\s+(?:—|--)\s.*)?$"
+GATE_LINE = re.compile(r"^GATE=(PASS|FAIL|ERROR|NOT RUN) files=\d+ deviations=(none|\.tasks/[\w.\-]+\.notes\.md) task=([\w.\-]+)" + _TRAIL_NOTE)
+VERDICT_LINE = re.compile(r"^VERDICT=(APPROVE|CHANGES) findings=(\d+) file=(\.tasks/[\w.\-]+\.md)" + _TRAIL_NOTE)
+DEVICE_LINE = re.compile(r"^DEVICE=(PASS|FAIL|ERROR) checked=(\d+) failed=\S+ bundle=(\S+) file=(\.tasks/[\w.\-]+\.device\.md)" + _TRAIL_NOTE)
+WEB_LINE = re.compile(r"^WEB=(PASS|FAIL|ERROR) checked=(\d+) failed=\S+ shots=(\d+) file=(\.tasks/[\w.\-]+\.web\.md)" + _TRAIL_NOTE)
+SURVEY_LINE = re.compile(r"^SURVEY=DONE file=(\.tasks/[\w.\-]+\.md)" + _TRAIL_NOTE)
 # a security reviewer's handback in remote probe mode: the script is written, the leader approves and runs it. Not a verdict.
 PROBE_LINE = re.compile(r"^PROBE READY (\.tasks/probe/([\w.\-]+)\.(?:mjs|js|py))$")
 ADVICE_LINE = re.compile(r"^ADVICE=\S.* confidence=(high|medium|low) sensitive=(yes|no) why=\S.*$")
@@ -794,7 +822,7 @@ def read_baseline(root, tid):
 def baseline_cmd(root, tid):
     """Write .tasks/<ID>.baseline before a builder starts: every file already changed or new, with its content id, so a
     change the human left in the tree is not counted against the task's Owns (one changed again after this still is)."""
-    if not re.fullmatch(r"T\d{2,}|[A-Za-z][A-Za-z0-9]*-\d+", tid or ""):
+    if not NAME_OK.match(tid or "") or (tid or "").lower() in RESERVED_TASK_IDS or (tid or "").upper() in _NON_TASK_MDS:
         return "BASELINE=ERROR usage: baseline <ID>", 2
     rc, out = git(root, "status", "--porcelain", "--untracked-files=all", "-z")
     if rc != 0:
@@ -818,11 +846,26 @@ def _owns_match(path, owns):
 
 
 def task_owns(root, tid, from_spec=False):
-    """Normalized Owns patterns for `tid`, from `.tasks/<tid>.md` (and optionally the active spec's task graph)."""
+    """Normalized Owns patterns for `tid`, from `.tasks/<tid>.md` (inline `Owns: a, b` or multi-line/heading bullets)
+    and optionally the active spec's task graph."""
     try:
-        m = re.search(r"^Owns:\s*(.+)$", read(root / ".tasks" / f"{tid}.md"), re.M)  # all of it: task files run to many KB
+        txt = read(root / ".tasks" / f"{tid}.md")
+        m = re.search(r"(?m)^(?:#+[ \t]+)?\**Owns\**[ \t]*:?[ \t]*(.*)$", txt)
         if m:
-            return [o.lower() for o in parse_owns(m.group(1), strip_slash=True)]
+            chunks = [m.group(1).strip()] if m.group(1).strip() else []
+            for ln in txt[m.end():].splitlines():
+                s = ln.strip()
+                if not s:
+                    if chunks:
+                        break
+                    continue
+                if re.match(r"^(?:[-*+]|\d+\.)[ \t]+", s):
+                    chunks.append(s)
+                    continue
+                break
+            parsed = [o.lower() for o in parse_owns("\n".join(chunks), strip_slash=True)]
+            if parsed:
+                return parsed
     except Exception:
         pass
     if from_spec:
@@ -925,7 +968,7 @@ def owns_violations(root, tid):
 
 def check_owns_cmd(root, tid):
     """CLI / gate.sh check: verify changed files stay inside `.tasks/<tid>.md` `Owns` (harness-neutral)."""
-    if not re.fullmatch(r"T\d{2,}|[A-Za-z][A-Za-z0-9]*-\d+", tid or ""):
+    if not NAME_OK.match(tid or "") or (tid or "").lower() in RESERVED_TASK_IDS or (tid or "").upper() in _NON_TASK_MDS:
         return "OWNS=ERROR usage: check-owns <ID>", 2
     bad = owns_violations(root, tid)
     if bad:
@@ -961,7 +1004,7 @@ def known_tasks(root):
             if not m:
                 continue
             nm = m.group(1)
-            if cur_feat and ID_RE.fullmatch(nm) and feat and feat != cur_feat:
+            if cur_feat and is_task_id(root, nm) and feat and feat != cur_feat:
                 continue
             ids.add(nm)
     except Exception:
@@ -1650,7 +1693,7 @@ def _seg_words(seg):
     toks = list(seg) if isinstance(seg, list) else seg.strip().split()
     while toks and (re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", toks[0])
                     or toks[0].strip("'\"").lstrip("\\") in ("env", "exec", "sudo", "time", "nice", "nohup", "command", "builtin",
-                                                               "then", "else", "elif", "do", "if", "while", "until", "!")):
+                                                               "then", "else", "elif", "do", "if", "while", "until", "!", "&")):
         if toks[0].strip("'\"").lstrip("\\") in OPT_WRAPPERS and len(toks) > 1 and toks[1].strip("'\"").startswith("-"):
             break  # `env -u cat docker`: an option's value would pass for the program, so the wrapper is the head
         toks = toks[1:]
@@ -1668,9 +1711,10 @@ def segments(cmd):
         head = re.sub(r"\.exe$", "", raw.replace("\\", "/").rsplit("/", 1)[-1].lower())
         if head:
             out.append((head, toks[1:], raw))
-        plain = re.sub(r"\.exe$", "", raw.replace("\\", "").rsplit("/", 1)[-1].lower())  # g\it is git too, to a POSIX shell
-        if plain and plain != head:
-            out.append((plain, toks[1:], raw))
+        if not re.fullmatch(r"[A-Za-z]:(?:\\[\w .()-]+)+", raw):
+            plain = re.sub(r"\.exe$", "", raw.replace("\\", "").rsplit("/", 1)[-1].lower())  # g\it is git too, to a POSIX shell
+            if plain and plain != head:
+                out.append((plain, toks[1:], raw))
     return out
 
 
@@ -1795,6 +1839,11 @@ def subst_refusal(cmd, depth=0):
     return None
 
 
+_PLAIN_WIN_EXE_RE = re.compile(
+    r'^(?:"[A-Za-z]:(?:[/\\][\w .()-]+)+"|\'[A-Za-z]:(?:[/\\][\w .()-]+)+\'|[A-Za-z]:(?:\\[\w.()-]+)+)$'
+)
+
+
 def obscured_heads(cmd):
     """The programs on a line whose name is written with a quote or a backslash in it (`s""ed`, `g\\it`): what a shell
     still runs under its plain name, as written."""
@@ -1802,7 +1851,7 @@ def obscured_heads(cmd):
     for seg in _shell_segments_tokens(cmd):
         toks = _seg_words(seg)
         w = toks[0].lstrip("({") if toks else ""
-        if w and re.search(r"['\"\\]", w) and re.search(r"[A-Za-z]", w):
+        if w and re.search(r"['\"\\]", w) and re.search(r"[A-Za-z]", w) and not _PLAIN_WIN_EXE_RE.match(w):
             out.append(w)
     return out
 
@@ -2253,7 +2302,8 @@ def mask_quotes(cmd):
             j = cmd.find("'", i + 1)
             if j < 0:
                 return cmd
-            out.append("Q")
+            tok_q = cmd[i:j + 1]
+            out.append(re.sub(r"[\\/]+", "/", cmd[i + 1:j]).replace(" ", "_") if _PLAIN_WIN_EXE_RE.match(tok_q) else "Q")
             i, word_start = j + 1, False
         elif c == '"':
             j, has_subst = i + 1, False
@@ -2269,7 +2319,9 @@ def mask_quotes(cmd):
             if j >= n or cmd[j] != '"':
                 return cmd
             inner = cmd[i + 1:j]
-            out.append(" " + inner + " " if has_subst else "Q")
+            tok_q = cmd[i:j + 1]
+            out.append(" " + inner + " " if has_subst else
+                       re.sub(r"[\\/]+", "/", inner).replace(" ", "_") if _PLAIN_WIN_EXE_RE.match(tok_q) else "Q")
             i, word_start = j + 1, False
         elif c == "#" and word_start:  # a comment runs to the end of the line; a quote inside it opens nothing
             j = cmd.find("\n", i)
@@ -2853,7 +2905,7 @@ def shell_check(root, cmd, cwd=None, depth=0):
                 "script, say in your findings file that it is ready, and stop; the leader runs it and hands you the output.")
     # The kit's own files run with the leader's rights (hooks, the gate, this guard): agents may read them, never write them.
     kit = (r"(?:\./)?(?:scripts/(?:gate\.sh|gate\.cmd|gate\.full\.cmd|gate\.deps\.cmd|gate\.model\.cmd|verify\.cmd|box\.sh|box/\S*|factory\.py|hook\.sh|adb\.sh|"
-           r"device\.sh|web\.sh|launch-leader\.sh|selftest\.sh)|\.githooks(?:/\S*)?|\.husky(?:/\S*)?|\.claude(?:/\S*)?|\.agents(?:/\S*)?|\.agent(?:/\S*)?|\.gemini(?:/\S*)?|\.github(?:/\S*)?|\.factory(?:/\S*)?|\.factory\.json|\.mcp\.json"
+           r"device\.sh|web\.sh|launch-leader\.sh|selftest\.sh)|\.githooks(?:/\S*)?|\.husky(?:/\S*)?|\.claude(?:/\S*)?|\.agents(?:/\S*)?|\.agent(?:/\S*)?|\.gemini(?:/\S*)?|\.cursor(?:/\S*)?|\.opencode(?:/\S*)?|\.codex(?:/\S*)?|\.github(?:/\S*)?|\.factory(?:/\S*)?|\.factory\.json|\.mcp\.json"
            r"|CLAUDE\.md|CLAUDE\.local\.md|AGENTS\.md|GEMINI\.md|\.cursorrules|REVIEW\.md|\.vscode/(?:settings|tasks)\.json|docs/specs(?:/\S*)?)")
     writes = (r">{1,2}\s*[\"']?(?:[^\s\"';|&]*/)?" + kit + r"|\btee\s+(?:-\w+\s+)*[\"']?(?:[^\s\"';|&]*/)?" + kit + r"|\bsed\s+(?:-\w+\s+)*-\w*i|\bperl\s+-\w*i"
               r"|(?:^|[;&|(`]|\bsudo\s|\bxargs\s)\s*(?:cp|mv|ln|rm|chmod|chown|truncate|install|dd|touch|patch|unlink|rsync)\b")
@@ -3468,7 +3520,230 @@ def leader_memory_file(root, abs_path):
     return len(name) > 3 and "/" not in name and name.lower().endswith(".md") and name == name.rstrip(". ") and ":" not in name
 
 
-AGENT_KEY = re.compile(r'"agent_id"\s*:\s*(?:"[^"]|[-0-9\[{t])')  # the key with a value; inside a text its quotes are escaped
+AGENT_KEY = re.compile(
+    r'"(?:agent_id|agentId|subagent_id|subagentId|parent_session_id|parentSessionId|parent_conversation_id|parentConversationId)"\s*:\s*(?:"[^"]|[-0-9\[{t])'
+    r'|"(?:is_subagent|isSubagent)"\s*:\s*true'
+)  # the key with a value; inside a text its quotes are escaped
+
+MANDOS_SUBAGENT_ROLES = {
+    "implementer", "reviewer", "security-reviewer", "ui-reviewer",
+    "device-tester", "web-tester", "advisor", "researcher", "challenger",
+}
+READONLY_SUBAGENT_ROLES = {"reviewer", "security-reviewer", "ui-reviewer", "researcher", "challenger", "advisor"}
+SUBAGENT_CACHE = ".tasks/.subagents-cache.json"
+
+
+def _normalize_agent_role(raw_type, raw_role=""):
+    """Map a harness-specific subagent typeName / role title to a canonical Mandos subagent role."""
+    t = str(raw_type or "").split(":")[-1].strip().lower().replace("_", "-")
+    if t == "builder" or t == "builder-risky":
+        return "implementer"
+    if t == "security":
+        return "security-reviewer"
+    if t == "ui":
+        return "ui-reviewer"
+    if t == "device":
+        return "device-tester"
+    if t == "web":
+        return "web-tester"
+    if t in MANDOS_SUBAGENT_ROLES:
+        return t
+    rl = str(raw_role or "").strip().lower()
+    if rl:
+        if "security" in rl and ("review" in rl or "audit" in rl or "probe" in rl):
+            return "security-reviewer"
+        if ("ui" in rl or "visual" in rl or "ux" in rl) and "review" in rl:
+            return "ui-reviewer"
+        if any(w in rl for w in ("review", "recheck", "re-check", "survey", "auditor")):
+            return "reviewer"
+        if "web" in rl and ("test" in rl or "check" in rl or "audit" in rl):
+            return "web-tester"
+        if ("device" in rl or "mobile" in rl or "android" in rl or "ios" in rl) and "test" in rl:
+            return "device-tester"
+        if any(w in rl for w in ("implement", "builder", "fix", "patch", "task ")):
+            return "implementer"
+        if "advis" in rl:
+            return "advisor"
+        if "challeng" in rl:
+            return "challenger"
+        if "research" in rl:
+            return "researcher"
+    if t == "research":
+        return "researcher"
+    return t or "subagent"
+
+
+def _agy_brain_dirs(inp, cid):
+    """Candidate Antigravity `brain/` parent folders for `cid`."""
+    dirs = []
+    for key in ("artifactDirectoryPath", "transcriptPath"):
+        raw = str(inp.get(key) or "").strip()
+        if not raw:
+            continue
+        p = Path(os.path.expanduser(norm(raw)))
+        for cand in [p, *p.parents]:
+            if cand.name == cid and cand.parent.name.lower() == "brain" and cand.parent.is_dir():
+                if cand.parent not in dirs:
+                    dirs.append(cand.parent)
+                break
+    ghome = Path(os.path.expanduser("~/.gemini"))
+    if ghome.is_dir():
+        for prod in ("antigravity-cli", "antigravity", "antigravity-ide"):
+            bd = ghome / prod / "brain"
+            if bd.is_dir() and bd not in dirs:
+                dirs.append(bd)
+    return dirs
+
+
+def _agy_subagent_info(inp, root):
+    """Return `(True, cid, norm_role)` when `inp['conversationId']` is an Antigravity subagent, else `(False, '', '')`.
+    Checks `<brain>/<parent>/.system_generated/subagents/<cid>.json` with a positive cache in `.tasks/.subagents-cache.json`."""
+    cid = str(inp.get("conversationId") or "").strip()
+    if not cid or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{2,}", cid):
+        return False, "", ""
+    cache_p = (Path(root) / SUBAGENT_CACHE) if root and (Path(root) / ".tasks").is_dir() else None
+    cache = (load_json(cache_p) if cache_p and cache_p.is_file() else None) or {}
+    hit = cache.get(cid)
+    if isinstance(hit, dict) and hit.get("is_subagent") is True:
+        return True, cid, str(hit.get("type") or "subagent")
+    for bdir in _agy_brain_dirs(inp, cid):
+        try:
+            entries = list(os.scandir(str(bdir)))
+        except OSError:
+            continue
+        for ent in entries:
+            if not ent.is_dir(follow_symlinks=False) or ent.name == cid:
+                continue
+            desc_p = Path(ent.path) / ".system_generated" / "subagents" / f"{cid}.json"
+            if not desc_p.is_file():
+                continue
+            meta = load_json(desc_p) or {}
+            sd = meta.get("subagentDescriptor") if isinstance(meta.get("subagentDescriptor"), dict) else {}
+            norm_t = _normalize_agent_role(sd.get("typeName"), sd.get("role"))
+            if cache_p and _no_symlink_under(Path(root), cache_p):
+                cache[cid] = {"is_subagent": True, "type": norm_t, "role": str(sd.get("role") or ""), "t": int(time.time())}
+                if len(cache) > 200:
+                    oldest = sorted(cache.items(), key=lambda kv: int((kv[1] if isinstance(kv[1], dict) else {}).get("t") or 0))
+                    cache = dict(oldest[-150:])
+                try:
+                    write_lf(cache_p, json.dumps(cache))
+                except OSError:
+                    pass
+            return True, cid, norm_t
+    return False, "", ""
+
+
+def _hook_protocol(inp):
+    """Detect hook wire protocol: `'agy'` (Antigravity protojson), `'gemini'` (Gemini CLI), `'cursor'` (Cursor), or `'claude'`."""
+    if not isinstance(inp, dict):
+        return "claude"
+    if ("toolCall" in inp
+            or ("hookEventName" in inp and "hook_event_name" not in inp)
+            or ("workspacePaths" in inp and "tool_name" not in inp)):
+        return "agy"
+    ev = str(inp.get("hook_event_name") or "")
+    if ev in ("BeforeTool", "AfterTool", "AfterAgent", "BeforeAgent"):
+        return "gemini"
+    if ev in ("beforeShellExecution", "beforeMCPExecution", "beforeReadFile", "afterFileEdit") or "workspace_roots" in inp:
+        return "cursor"
+    return "claude"
+
+
+def _env_agent_override():
+    role_raw = (os.environ.get("FACTORY_AGENT_ROLE") or os.environ.get("MANDOS_AGENT_ROLE") or "").strip()
+    aid_raw = (os.environ.get("FACTORY_AGENT_ID") or os.environ.get("MANDOS_AGENT_ID") or "").strip()
+    if role_raw and role_raw.lower() not in ("leader", "main", "coordinator", "0", "false"):
+        nt = _normalize_agent_role(role_raw, "")
+        return True, (aid_raw or f"env-{nt}"), nt
+    if aid_raw:
+        return True, aid_raw, "subagent"
+    return False, "", ""
+
+
+def _resolve_hook_agent(inp, root, proto):
+    """Universal subagent identity `(is_agent, agent_id, agent_type)` across Claude Code, Antigravity, Codex, OpenCode, Gemini CLI, and Cursor."""
+    env_is, env_id, env_t = _env_agent_override()
+    if env_is:
+        return True, env_id, env_t
+    if not isinstance(inp, dict):
+        return False, "", ""
+    raw_aid = str(inp.get("agent_id") or inp.get("agentId") or inp.get("subagent_id") or inp.get("subagentId") or "").strip()
+    parent_id = str(inp.get("parent_session_id") or inp.get("parentSessionId")
+                    or inp.get("parent_conversation_id") or inp.get("parentConversationId") or "").strip()
+    flag_sub = bool(inp.get("is_subagent") is True or inp.get("isSubagent") is True)
+    raw_t = str(inp.get("agent_type") or inp.get("agentType") or inp.get("subagent_type") or inp.get("subagentType") or "").strip()
+    raw_role = str(inp.get("agent_role") or inp.get("agentRole") or inp.get("role") or "").strip()
+    has_non_leader_t = bool(raw_t and raw_t.lower() not in ("leader", "main", "coordinator", "primary"))
+    if raw_aid or parent_id or flag_sub or has_non_leader_t:
+        eff_id = raw_aid or str(inp.get("conversationId") or inp.get("session_id") or parent_id or "subagent")
+        return True, eff_id, _normalize_agent_role(raw_t, raw_role)
+    if proto == "agy":
+        return _agy_subagent_info(inp, root)
+    return False, "", ""
+
+
+def _extract_edit_old_string(args):
+    """Extract edited target snippet across single-target and multi-chunk edit tools for `thrash_check`."""
+    for k in ("old_string", "Target", "TargetContent", "old_str", "search"):
+        v = args.get(k)
+        if isinstance(v, str) and v:
+            return v
+    for lk in ("Edits", "edits", "ReplacementChunks", "chunks"):
+        arr = args.get(lk)
+        if isinstance(arr, list):
+            for item in arr:
+                if isinstance(item, dict):
+                    for k in ("Target", "TargetContent", "old_string", "old_str"):
+                        v = item.get(k)
+                        if isinstance(v, str) and v:
+                            return v
+    return ""
+
+
+def _normalize_hook_call(inp, proto):
+    """Normalize `(canonical_tool, tool_input_dict, raw_tool_name)` across Claude Code, Antigravity, Codex, OpenCode, Gemini CLI, and Cursor."""
+    if proto == "agy":
+        tc = inp.get("toolCall") if isinstance(inp.get("toolCall"), dict) else {}
+        raw_name = str(tc.get("name") or "").strip()
+        args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+    elif proto == "cursor" and str(inp.get("hook_event_name") or "") == "beforeShellExecution" and "tool_name" not in inp:
+        raw_name = "beforeShellExecution"
+        args = {"command": str(inp.get("command") or "")}
+    else:
+        raw_name = str(inp.get("tool_name") or inp.get("toolName") or "").strip()
+        ti_raw = inp.get("tool_input") if "tool_input" in inp else inp.get("toolInput")
+        args = ti_raw if isinstance(ti_raw, dict) else {}
+    low = raw_name.lower()
+    if raw_name == "PowerShell" and proto == "claude":
+        return "PowerShell", {"command": str(args.get("command") or args.get("CommandLine") or "")}, raw_name
+    if low in ("bash", "run_command", "run_shell_command", "shell", "exec_command", "execute_command", "terminal", "beforeshellexecution", "powershell"):
+        cmd_s = str(args.get("CommandLine") or args.get("command") or args.get("Command") or args.get("cmd") or args.get("script") or "")
+        return "Bash", {"command": cmd_s}, (raw_name or "Bash")
+    if low in ("write", "write_file", "write_to_file", "create_file", "save_file"):
+        fp = str(args.get("file_path") or args.get("Path") or args.get("TargetFile") or args.get("path") or args.get("target_file") or "")
+        ct = str(args.get("content") or args.get("Content") or args.get("CodeContent") or args.get("file_text") or "")
+        return "Write", {"file_path": fp, "content": ct}, (raw_name or "Write")
+    if low in ("edit", "multiedit", "edit_file", "replace", "replace_file_content", "multi_replace_file_content", "str_replace_editor", "patch_file"):
+        fp = str(args.get("file_path") or args.get("Path") or args.get("TargetFile") or args.get("path") or args.get("target_file") or "")
+        return "Edit", {"file_path": fp, "old_string": _extract_edit_old_string(args)}, (raw_name or "Edit")
+    if low == "notebookedit":
+        fp = str(args.get("notebook_path") or args.get("file_path") or args.get("Path") or "")
+        return "NotebookEdit", {"notebook_path": fp}, (raw_name or "NotebookEdit")
+    if low in ("agent", "task", "invoke_subagent", "spawn_agent", "delegate", "subagent"):
+        raw_st = args.get("subagent_type") or args.get("TypeName") or args.get("agent_type") or args.get("type") or ""
+        raw_rl = args.get("Role") or args.get("role") or args.get("description") or ""
+        ws = str(args.get("isolation") or args.get("Workspace") or args.get("workspace") or "").strip().lower()
+        iso = "worktree" if ws in ("worktree", "branch", "share") else ""
+        pr = str(args.get("prompt") or args.get("Prompt") or args.get("task") or "")
+        return "Agent", {"subagent_type": _normalize_agent_role(raw_st, raw_rl), "prompt": pr, "isolation": iso}, (raw_name or "Agent")
+    if low in ("askuserquestion", "ask_question", "ask_user"):
+        return "AskUserQuestion", args, (raw_name or "AskUserQuestion")
+    if low == "subagenthandback":
+        return "SubagentHandback", args, raw_name
+    if low == "send_message":
+        msg_s = str(args.get("Message") or args.get("message") or args.get("content") or "")
+        return "SendMessage", {"message": msg_s, "recipient": str(args.get("Recipient") or args.get("recipient") or "")}, raw_name
+    return raw_name, args, (raw_name or "?")
 
 
 def hook(name):
@@ -3477,74 +3752,58 @@ def hook(name):
         inp = json.loads(raw or "{}")
     except Exception:
         inp = None
+    env_agent, _, _ = _env_agent_override()
     bad = None
     if not isinstance(inp, dict):
         bad = "is not a JSON object"
-    elif inp.get("agent_id") and name == "guard" and not isinstance(inp.get("tool_input", {}), dict):
-        bad = "has a tool_input that is not an object"
+    elif (inp.get("agent_id") or env_agent) and name == "guard":
+        ti_chk = inp.get("tool_input", {}) if "tool_input" in inp else (inp.get("toolCall", {}).get("args", {}) if isinstance(inp.get("toolCall"), dict) else {})
+        if not isinstance(ti_chk, dict):
+            bad = "has a tool_input that is not an object"
     if bad:
         # An agent's guard call is refused (a changed hook format must not open every tool to it); the leader's goes
-        # through with a warning, so a Claude Code update never locks the human out.
-        agent_call = inp.get("agent_id") if isinstance(inp, dict) else bool(AGENT_KEY.search(raw))
+        # through with a warning, so a harness update never locks the human out.
+        agent_call = env_agent or (bool(inp.get("agent_id") or inp.get("agentId") or inp.get("subagent_id")) if isinstance(inp, dict) else bool(AGENT_KEY.search(raw)))
         sys.stderr.write(f"[factory hook warning] the {name or '?'} hook's input {bad}; "
                          f"{'the agent call is refused' if agent_call else 'not checked'}\n")
         if name == "guard" and agent_call:
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                              "permissionDecisionReason": f"[factory] the hook input {bad}, so the guard can't check this "
-                                                          "agent call and refuses it; the leader runs `python scripts/factory.py doctor`"}}))
+            print(json.dumps({"decision": "deny", "reason": f"[factory] the hook input {bad}, so the guard can't check this agent call and refuses it",
+                              "hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                                     "permissionDecisionReason": f"[factory] the hook input {bad}, so the guard can't check this "
+                                                                                 "agent call and refuses it; the leader runs `python scripts/factory.py doctor`"}}))
         return
     # The call's own folder first (a worktree is its own checkout), then the session's project, then the repository this
     # script is installed in: an agent that changed into another folder is still judged by this repository's rules.
     global _HOOK_AGENT
-    is_agy = isinstance(inp, dict) and (
-        "toolCall" in inp
-        or ("hookEventName" in inp and "hook_event_name" not in inp)
-        or ("workspacePaths" in inp and "tool_name" not in inp)
-    )
-    ws_paths = inp.get("workspacePaths") if is_agy else None
-    eff_cwd = (inp.get("cwd") or (ws_paths[0] if isinstance(ws_paths, list) and ws_paths and isinstance(ws_paths[0], str) else None)) if is_agy else inp.get("cwd")
-    agent = bool(inp.get("agent_id"))
-    _HOOK_AGENT = agent  # set before anything below can raise (resolving this file, reading the roots): an agent's call fails closed
+    proto = _hook_protocol(inp)
+    is_agy = proto == "agy"
+    json_always = proto in ("agy", "gemini", "cursor")
+    ws_paths = inp.get("workspacePaths") if is_agy else inp.get("workspace_roots")
+    eff_cwd = inp.get("cwd") or (ws_paths[0] if isinstance(ws_paths, list) and ws_paths and isinstance(ws_paths[0], str) else None)
     here = Path(__file__).resolve().parent.parent
-    proj = os.environ.get("CLAUDE_PROJECT_DIR")
+    proj = os.environ.get("CLAUDE_PROJECT_DIR") or os.environ.get("GEMINI_PROJECT_DIR")
     root = ((guard_root(eff_cwd) if eff_cwd else None) or (guard_root(proj) if proj else None)
             or (here if (here / ".factory.json").is_file() else None))
+    agent, agent_id_val, t = _resolve_hook_agent(inp, root, proto)
+    _HOOK_AGENT = agent  # set before anything below can raise: an agent's call fails closed
     if not root:
-        if is_agy:
+        if json_always:
             sys.stdout.buffer.write(b"{}")
         return
-    t = str(inp.get("agent_type") or "").split(":")[-1]
     kind = "reviewer" if t in ("reviewer", "security-reviewer", "ui-reviewer") else t
     out = None
     log_tool = str(inp.get("tool_name") or "?")
 
     def deny(reason):
-        if is_agy:
-            return {"decision": "deny", "reason": "[factory] " + reason}
-        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[factory] " + reason}}
+        msg_r = "[factory] " + reason
+        if proto in ("agy", "gemini"):
+            return {"decision": "deny", "reason": msg_r}
+        if proto == "cursor":
+            return {"permission": "deny", "user_message": msg_r, "agent_message": msg_r}
+        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": msg_r}}
 
     if name == "guard":
-        if is_agy:
-            tc = inp.get("toolCall") if isinstance(inp.get("toolCall"), dict) else {}
-            tc_name = str(tc.get("name") or "").strip().lower()
-            tc_args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
-            log_tool = tc_name or "?"
-            if tc_name in ("run_command", "bash"):
-                tool = "Bash"
-                ti = {"command": str(tc_args.get("CommandLine") or tc_args.get("command") or tc_args.get("Command") or "")}
-            elif tc_name in ("write_file", "write_to_file", "create_file"):
-                tool = "Write"
-                ti = {"file_path": str(tc_args.get("Path") or tc_args.get("TargetFile") or tc_args.get("file_path") or ""),
-                      "content": str(tc_args.get("Content") or tc_args.get("CodeContent") or tc_args.get("content") or "")}
-            elif tc_name in ("edit_file", "replace_file_content", "multi_replace_file_content"):
-                tool = "Edit"
-                ti = {"file_path": str(tc_args.get("Path") or tc_args.get("TargetFile") or tc_args.get("file_path") or ""),
-                      "old_string": str(tc_args.get("Target") or tc_args.get("TargetContent") or "")}
-            else:
-                tool, ti = tc_name, tc_args
-        else:
-            tool, ti = inp.get("tool_name", ""), inp.get("tool_input") or {}
-            log_tool = str(tool or "?")
+        tool, ti, log_tool = _normalize_hook_call(inp, proto)
         if tool in ("Edit", "Write", "NotebookEdit"):
             raw_fp = norm(ti.get("file_path") or ti.get("notebook_path") or "")
             rel = rel_path(root, raw_fp)
@@ -3575,19 +3834,21 @@ def hook(name):
                     where = "the temp dir" if agent else (
                         "the temp dir, this session's Antigravity artifact directory, a Plan Mode file, or this repository's Claude memory folder "
                         "once the human approves `python scripts/factory.py memory --allow`" if is_agy else
-                        "the temp dir, a Plan Mode file, this repository's Claude memory folder "
+                        "the temp dir, a Plan Mode file, or this repository's Claude memory folder "
                         "once the human approves `python scripts/factory.py memory --allow`")
                     out = deny(f"{who} may write inside this repository (or {where}) only, not {rel[8:]} "
                                "(never edit an external kit repo or another project from here; log a kit note with `factory.py kit-notes add`).")
             elif agent and low.startswith(".tasks/") and not AGENT_FILE_RE.match(rel):
                 out = deny(f"Agents write only their own files in .tasks/ ({AGENT_FILES_TEXT}), not {rel}.")
+            elif agent and t in READONLY_SUBAGENT_ROLES and not low.startswith(".tasks/"):
+                out = deny(f"Role `{t}` is read-only on repository files (cannot modify {rel}). Write findings or notes only in your `.tasks/` report ({AGENT_FILES_TEXT}).")
             elif agent:
                 af = arch_file(root)
                 extra = tuple(json.loads(read(root / ".factory.json") or "{}").get("protected_paths") or []) + ((af,) if af != ARCH_FILE else ())
                 if low.rsplit("/", 1)[-1] in STEER_NAMES or ".git" in low.split("/") or any(low.endswith("/" + k) for k in KIT_SCRIPTS) or any(low == p.lower().rstrip("/") or low.startswith(p.lower()) for p in PROTECTED + extra):
                     out = deny(f"{rel} is leader-owned (hooks, gate, settings, CI, scanner config, instruction files). Note the need in .tasks/<ID>.notes.md, return GATE=NOT RUN.")
                 elif tool in ("Edit", "Write") and not low.startswith(".tasks/"):
-                    reason = thrash_check(root, str(inp.get("agent_id")), rel, tool, ti)
+                    reason = thrash_check(root, agent_id_val, rel, tool, ti)
                     out = deny(reason) if reason else None
         elif tool == "PowerShell" and agent:
             out = deny("Agents use the Bash tool (Git Bash): a PowerShell script block inside an allowed command can run "
@@ -3595,6 +3856,16 @@ def hook(name):
         elif tool in ("Bash", "PowerShell"):
             cmd = str(ti.get("command") or "")
             m = agent_git_refusal(cmd, root, eff_cwd) if agent else None
+            if agent and m is None and t in READONLY_SUBAGENT_ROLES:
+                for gh, ga, _ in segments(mask_box_run(cmd) if factory_cfg(root).get("box") else cmd):
+                    if gh == "git":
+                        gclean = [x.strip("'\"") for x in ga]
+                        gi = 0
+                        while gi < len(gclean) and gclean[gi].startswith("-"):
+                            gi += 2 if gclean[gi] in GIT_VALUE_OPTS else 1
+                        if gi < len(gclean) and gclean[gi] in ("add", "restore", "checkout"):
+                            m = gclean[gi]
+                            break
             if re.search(r"--no-veri[a-z]*\b", cmd) or commit_skips_hooks(cmd):
                 out = deny("--no-verify, its short form -n on `git commit`, and anything that points git away from this repository's "
                            "hooks (a hooks path, GIT_CONFIG_* or GIT_DIR on the command) are blocked: the gate is the evidence.")
@@ -3604,12 +3875,15 @@ def hook(name):
                 out = deny(f"git {m[8:].strip()} is outside this repository. Agents run git in this repository and its own worktrees only "
                            "(another folder's git config can name programs to run): run it from the repository, with no `cd` out of it on the line.")
             elif m:
-                out = deny(f"`git {m}` is the leader's job. Agents run read-only git (status, diff, log, show...), `git add`, `git restore` and `git checkout -- <path>`; return your one-line result.")
+                ro_note = f"Role `{t}` is read-only: use read-only git (status, diff, log, show...)." if t in READONLY_SUBAGENT_ROLES else \
+                          "Agents run read-only git (status, diff, log, show...), `git add`, `git restore` and `git checkout -- <path>`; return your one-line result."
+                out = deny(f"`git {m}` is not allowed here. {ro_note}")
             elif agent:
                 reason = shell_check(root, cmd, eff_cwd)
                 out = deny(reason) if reason else None
             else:
-                ps_null_ok = bool((is_agy or tool == "PowerShell")
+                ps_null_ok = bool((proto in ("agy", "gemini", "cursor") or tool == "PowerShell" or os.name == "nt")
+                                  and (proto != "claude" or tool == "PowerShell")
                                   and not re.search(r"(?i)(?:^|[\s;&|(])(?:\$env:)?null\s*=", cmd))
                 agy_allow = (lambda a: agy_artifact_file(inp, a, root)) if is_agy else None
                 reason = (review_block(root, cmd) or leader_owns_block(root, cmd)
@@ -3620,7 +3894,7 @@ def hook(name):
         elif tool == "AskUserQuestion":
             if agent:
                 out = deny("Only the leader asks the human. Put the question in your notes and return your one-line result.")
-            elif not question_mod() or question_minutes(root) == 0:
+            elif proto == "claude" and (not question_mod() or question_minutes(root) == 0):
                 no_timer = question_minutes(root) == 0
                 out = deny("The question dialog has no time limit here ("
                            + ("question_timeout_min is 0" if no_timer else "the question-timeout mod is not installed")
@@ -3638,11 +3912,29 @@ def hook(name):
             out = deny("evidence check: " + reason) if reason else None
             if not out and t == "implementer":
                 clear_active_builder(root)
-    elif name == "subagent_stop" and not inp.get("stop_hook_active"):
-        msg = str(inp.get("last_assistant_message") or "")
-        if any(l.strip().strip("`*_ ").startswith(("GATE=", "VERDICT=", "DEVICE=", "WEB=", "ADVICE=", "PROBE READY ")) for l in msg.splitlines()):
+        elif tool == "SendMessage" and agent:
+            msg_s = str(ti.get("message") or "")
+            if any(l.strip().strip("`*_ ").startswith(("GATE=", "VERDICT=", "DEVICE=", "WEB=", "ADVICE=", "SURVEY=", "PROBE READY ")) for l in msg_s.splitlines()):
+                reason = check_report(root, kind, msg_s, False, t)
+                out = deny("evidence check: " + reason) if reason else None
+                if not out:
+                    if t == "implementer":
+                        clear_active_builder(root)
+                    gm = last_match(msg_s, GATE_LINE)
+                    if gm and gm.group(1) == "PASS":
+                        try:
+                            edit_log(root, agent_id_val).unlink(missing_ok=True)
+                        except OSError:
+                            pass
+            elif t == "implementer":
+                clear_active_builder(root)
+    elif name == "subagent_stop" and not (inp.get("stop_hook_active") or inp.get("continuationActive")):
+        msg = str(inp.get("last_assistant_message") or inp.get("prompt_response") or "")
+        if any(l.strip().strip("`*_ ").startswith(("GATE=", "VERDICT=", "DEVICE=", "WEB=", "ADVICE=", "SURVEY=", "PROBE READY ")) for l in msg.splitlines()):
             reason = check_report(root, kind, msg, False, t)
-            out = {"decision": "block", "reason": "[factory evidence check] " + reason} if reason else None
+            if reason:
+                blk_msg = "[factory evidence check] " + reason
+                out = {"decision": "continue" if is_agy else "block", "reason": blk_msg}
         if not out and t == "implementer":
             clear_active_builder(root)
         gm = last_match(msg, GATE_LINE)
@@ -3650,7 +3942,7 @@ def hook(name):
         # may be resumed: the log stops a blind second patch (`tidy` clears logs older than a day).
         if not out and gm and gm.group(1) == "PASS":
             try:
-                edit_log(root, inp.get("agent_id")).unlink(missing_ok=True)
+                edit_log(root, agent_id_val).unlink(missing_ok=True)
             except OSError:
                 pass
     elif name == "session_state" and not agent:
@@ -3698,29 +3990,31 @@ def hook(name):
         except OSError:
             pass
         log_telemetry(root, "hook", hook="permission_denied", who=(t or ("agent" if agent else "leader")),
-                      tool=str(inp.get("tool_name") or "?"), rule="auto_mode", harness=("agy" if is_agy else "claude"),
+                      tool=str(inp.get("tool_name") or "?"), rule="auto_mode", harness=proto,
                       why=str(inp.get("reason") or "auto-mode refusal"))
-    elif name == "stop" and not agent and not inp.get("stop_hook_active"):
+    elif name == "stop" and not agent and not (inp.get("stop_hook_active") or inp.get("continuationActive")):
         reason = stop_check(root, inp)
-        out = {"decision": "block", "reason": "[factory] " + reason} if reason else None
+        if reason:
+            out = {"decision": "continue" if is_agy else "block", "reason": "[factory] " + reason}
     if out:
-        h_src = "agy" if is_agy else "claude"
         if name == "guard":
+            w_str = ""
             if isinstance(out.get("hookSpecificOutput"), dict) and out["hookSpecificOutput"].get("permissionDecision") == "deny":
                 w_str = str(out["hookSpecificOutput"].get("permissionDecisionReason") or "")
-                log_telemetry(root, "hook", hook="guard", who=(t or ("agent" if agent else "leader")),
-                              tool=log_tool, rule=_classify_hook_rule("guard", w_str), harness=h_src, why=w_str)
             elif out.get("decision") == "deny":
                 w_str = str(out.get("reason") or "")
+            elif out.get("permission") == "deny":
+                w_str = str(out.get("agent_message") or out.get("user_message") or "")
+            if w_str:
                 log_telemetry(root, "hook", hook="guard", who=(t or ("agent" if agent else "leader")),
-                              tool=log_tool, rule=_classify_hook_rule("guard", w_str), harness=h_src, why=w_str)
-        elif name == "subagent_stop" and out.get("decision") == "block":
+                              tool=log_tool, rule=_classify_hook_rule("guard", w_str), harness=proto, why=w_str)
+        elif name == "subagent_stop" and out.get("decision") in ("block", "continue"):
             w_str = str(out.get("reason") or "")
             log_telemetry(root, "hook", hook="subagent_stop", who=(t or "agent"), tool="SubagentStop",
-                          rule="evidence_check", harness=h_src, why=w_str)
+                          rule="evidence_check", harness=proto, why=w_str)
         sys.stdout.buffer.write(json.dumps(out, ensure_ascii=False).encode("utf-8"))
-    elif is_agy:
-        sys.stdout.buffer.write(b"{}")
+    elif json_always:
+        sys.stdout.buffer.write((b'{"permission": "allow"}' if proto == "cursor" and name == "guard" else b"{}"))
 
 
 # ------------------------------------------------------------------ kit: manifest, doctor, upgrade
@@ -3974,8 +4268,11 @@ def gate_key(create=False):
             time.sleep(0.05)
         return bool(size())
     if create and not size():
-        f.parent.mkdir(mode=0o700, parents=True, exist_ok=True)  # the folder this call makes holds the key: its owner's only
-        fd, tmp = tempfile.mkstemp(prefix=".gate.key.", dir=str(f.parent))  # readable by its owner only
+        try:
+            f.parent.mkdir(mode=0o700, parents=True, exist_ok=True)  # the folder this call makes holds the key: its owner's only
+            fd, tmp = tempfile.mkstemp(prefix=".gate.key.", dir=str(f.parent))  # readable by its owner only
+        except OSError:
+            return ""
         try:
             with os.fdopen(fd, "w") as h:
                 h.write(os.urandom(32).hex())
@@ -4154,13 +4451,13 @@ _OPTIONAL_DOC_PATHS = {
     ".factory/trust.json", ".factory/skills.json", ".factory/leader.md", ".factory/kit.json",
     ".factory.json", ".factory.local.json", ".claude/settings.json", ".claude/settings.local.json",
     ".claude/settings.factory.json", ".claude/unattended.json", ".agents/hooks.json", ".agent/hooks.json",
-    ".gemini/settings.json", "scripts/verify.cmd", "scripts/gate.model.cmd",
+    ".gemini/settings.json", ".cursor/hooks.json", "scripts/verify.cmd", "scripts/gate.model.cmd",
     "DESIGN.md", "PRODUCT.md", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md", "REVIEW.md",
 }
 _DOC_PATH_PREFIXES = (
     "scripts/", "src/", "app/", "apps/", "lib/", "packages/", "services/", "server/", "client/",
     "backend/", "frontend/", "tools/", "bin/", "config/", "tests/", "test/", "docs/",
-    ".githooks/", ".husky/", ".github/", ".claude/", ".agents/", ".agent/", ".gemini/",
+    ".githooks/", ".husky/", ".github/", ".claude/", ".agents/", ".agent/", ".gemini/", ".cursor/", ".opencode/", ".codex/",
 )
 _DOC_FILE_EXT_RE = re.compile(
     r"\.(?:py|ts|tsx|js|jsx|mjs|cjs|sh|cmd|ps1|rs|go|java|kt|swift|rb|php|c|cc|cpp|h|hpp|cs|sql|toml|yaml|yml|json|md|html|css|scss|vue|svelte)$",
@@ -4254,7 +4551,7 @@ def third_party_extensions(root, man, tstate, include_claude_global=True):
         elif cmd and not _KIT_HOOK_CMD_RE.search(cmd):
             warns.append(f"non-kit hook in {rel} ({ev}): {cmd[:60]}")
 
-    for rel in (".claude/settings.json", ".claude/settings.local.json", ".gemini/settings.json"):
+    for rel in (".claude/settings.json", ".claude/settings.local.json", ".gemini/settings.json", ".cursor/hooks.json"):
         s = load_json(root / rel)
         hooks = s.get("hooks") if isinstance(s, dict) and isinstance(s.get("hooks"), dict) else {}
         for ev, groups in hooks.items():
@@ -4286,7 +4583,7 @@ def third_party_extensions(root, man, tstate, include_claude_global=True):
                         check_handler(rel, f"{hname}.{ev}", entry)
     kit_files = (man or {}).get("files") or {}
     ps_map = _portable_skill_map(root, man)
-    for base_rel in (".claude/skills", ".agents/skills", ".agent/skills"):
+    for base_rel in (".claude/skills", ".agents/skills", ".agent/skills", ".cursor/skills", ".opencode/skills", ".codex/skills"):
         sd = root / base_rel
         if not sd.is_dir():
             continue
@@ -4491,10 +4788,16 @@ def doctor(root):
     elif checked_docs:
         add("OK", "instruction drift", f"referenced repo paths exist ({', '.join(checked_docs)})")
     quick = {"BOX_START_WAIT": "0"}  # doctor only looks: it doesn't start Docker, and a Docker that is down is an answer within seconds
+    tstate_pre, _, _ = trust_status(root)
     rc, out = run(["bash", "scripts/gate.sh", "--check"], cwd=root, timeout=180, env=quick)
     last = (out.strip().splitlines() or [""])[-1]
-    add("OK" if "GATE=CHECK ok" in last else "FAIL", "gate tools", "all found" if "GATE=CHECK ok" in last
-        else "; ".join(l.strip() for l in out.splitlines() if l.startswith(("MISSING", "GATE=")))[:300])
+    has_host_miss = any(l.startswith("MISSING ") for l in out.splitlines())
+    if "GATE=CHECK ok" in last:
+        add("OK", "gate tools", "all found")
+    elif ("blocked by trust" in last or tstate_pre != "OK") and not has_host_miss:
+        add("WARN", "gate tools", "waiting on `python scripts/factory.py trust --accept` (box tool check refuses unapproved command files)")
+    else:
+        add("FAIL", "gate tools", "; ".join(l.strip() for l in out.splitlines() if l.startswith(("MISSING", "GATE=")))[:300])
     tf = root / TELEMETRY_LOG
     if tf.is_file():
         recent_g = []
@@ -4677,7 +4980,7 @@ def doctor(root):
     tstate, tdetail, _ = trust_status(root)
     add("OK" if tstate == "OK" else "WARN", "trusted instruction files", tdetail
         + ("" if tstate == "OK" else " (until then gate.sh, box.sh, verify and second-opinion refuse to run)"))
-    if is_claude_full or (tier != "gate" and any((root / d).exists() for d in (".agents", ".agent", ".gemini"))):
+    if is_claude_full or (tier != "gate" and any((root / d).exists() for d in (".agents", ".agent", ".gemini", ".cursor", ".opencode", ".codex"))):
         if is_claude_full:
             sj = load_json(sp) or {}
             base_ref = (sj.get("worktree") or {}).get("baseRef") if isinstance(sj.get("worktree"), dict) else None
@@ -5400,7 +5703,7 @@ def review_pack(root, name, base=None, force=False):
         return (f"REVIEW=CAP_REACHED name={name} rounds={rounds} cap={cap}: {rounds} review rounds asked for changes, so no "
                 f"further round starts. Escalate to the human: what is still open goes to `decisions add` (a choice to make) "
                 f"or `findings add` (a defect to fix or accept). Only on their word: review-pack {name} --force"), 1
-    task = (root / ".tasks" / f"{name}.md") if re.fullmatch(r"T\d{2,}|[A-Za-z][A-Za-z0-9]*-\d+", name) else None
+    task = (root / ".tasks" / f"{name}.md") if (not base and is_task_id(root, name)) else None
     rng = [base] if base else ["HEAD"]  # task mode: the uncommitted change; feature mode: base..working tree
     rc, numstat = git(root, "diff", "--numstat", *rng)
     rc2, status_out = git(root, "diff", "--name-status", *rng)
@@ -5909,7 +6212,7 @@ TRUST_GLOBS = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md", ".curso
                ".factory/leader.md", ".factory/checks.md", ".factory/escape-allow.txt",
                ".claude/settings.json", ".claude/settings.local.json", ".claude/unattended.json", ".vscode/settings.json", ".vscode/tasks.json",
                ".claude/agents/**/*", ".claude/skills/**/*", ".claude/rules/**/*", ".claude/commands/**/*", ".claude/hooks/**/*",
-               ".agents/**/*", ".agent/**/*", ".gemini/**/*",
+               ".agents/**/*", ".agent/**/*", ".gemini/**/*", ".cursor/**/*", ".opencode/**/*", ".codex/**/*",
                ".factory.json", "scripts/gate.cmd", "scripts/gate.full.cmd", "scripts/gate.deps.cmd", "scripts/gate.model.cmd",
                "scripts/verify.cmd", "scripts/gate.sh", "scripts/box.sh", "scripts/factory.py", "scripts/hook.sh", "scripts/adb.sh",
                "scripts/device.sh", "scripts/web.sh", "scripts/launch-leader.sh", "scripts/selftest.sh", "scripts/box/**/*",
@@ -6087,12 +6390,13 @@ def trust_store(root):
     return lock_dir() / "trust" / (hashlib.sha256(trust_repo_id(root).encode("utf-8")).hexdigest()[:32] + ".sig")
 
 
-def trust_marks(root, key, local):
+def trust_marks(root, key, local, lock_hash_override=None):
     """(the signature this user's approval of the lock as it is now would carry, {path: signature} for each of this
     machine's own files as it is now)."""
     rid = trust_repo_id(root)
     lock = root / TRUST_LOCK
-    return (mac_hex(key, f"trust\n{rid}\n{file_hash(lock)}") if lock.is_file() else "",
+    lh = lock_hash_override if lock_hash_override is not None else (file_hash(lock) if lock.is_file() else "")
+    return (mac_hex(key, f"trust\n{rid}\n{lh}") if lh else "",
             {p: mac_hex(key, f"local\n{rid}\n{p}\n{h}") for p, h in local.items()})
 
 
@@ -6142,22 +6446,32 @@ def trust(root, accept=False):
     if accept:
         key = gate_key(create=True)
         if not key:
-            return f"TRUST=ERROR the signing key can't be made or read ({norm(lock_dir())}/gate.key): nothing was approved", 3
+            return (f"TRUST=ERROR the signing key can't be made or read ({norm(lock_dir())}/gate.key; "
+                    "if running inside a workspace sandbox, re-run unsandboxed): nothing was approved"), 3
         kit_own = []
         cur = trust_files(root, kit_own)
         local = trust_local(root, list(cur) + kit_own)
         shared = {p: h for p, h in cur.items() if p not in local}
         kit_own = sorted(p for p in kit_own if p not in local)
-        old = load_json(root / TRUST_LOCK) or {}
+        lock_p = root / TRUST_LOCK
+        old_bytes = lock_p.read_bytes() if lock_p.is_file() else None
+        old = load_json(lock_p) or {}
         # A lock that already lists exactly this is kept as it is: a second person approving the same files signs the
         # same lock, and no new commit goes back and forth between them.
-        if not (old.get("files") == shared and old.get("kit") == kit_own and isinstance(old.get("vetted"), str)):
-            write_lf(root / TRUST_LOCK, json.dumps({"vetted": time.strftime("%Y-%m-%d"), "files": shared, "kit": kit_own}, indent=1) + "\n")
-        note = commit_lock(root, TRUST_LOCK, "trusted instruction, settings and command files")
-        want, marks = trust_marks(root, key, {p: h for p, h in cur.items() if p in local})
+        need_write = not (old.get("files") == shared and old.get("kit") == kit_own and isinstance(old.get("vetted"), str) and lock_p.is_file())
+        new_lock_text = (json.dumps({"vetted": time.strftime("%Y-%m-%d"), "files": shared, "kit": kit_own}, indent=1) + "\n") if need_write else None
+        target_lh = _sha256_text(new_lock_text) if new_lock_text is not None else file_hash(lock_p)
+        want, marks = trust_marks(root, key, {p: h for p, h in cur.items() if p in local}, lock_hash_override=target_lh)
+        # Write the external signature store FIRST so a workspace-only sandbox (e.g. agy or Codex workspace-write) that
+        # denies ~/.factory/trust/ fails cleanly without leaving .factory/trust.json dirty in the repository.
         store = trust_store(root)
+        prev_store = None
         try:
-            have = [l.strip() for l in read(store).splitlines() if l.strip()] if store.is_file() else []
+            if store.is_file():
+                prev_store = store.read_bytes()
+                have = [l.strip() for l in prev_store.decode("utf-8", "replace").splitlines() if l.strip()]
+            else:
+                have = []
             have = [x for x in have if x != want and x not in marks.values()] + list(marks.values()) + [want]
             store.parent.mkdir(mode=0o700, parents=True, exist_ok=True)  # its owner's only, from the start
             write_lf(store, "\n".join(have[-400:]) + "\n")  # the newest last; old approvals of this repository stay valid
@@ -6166,7 +6480,27 @@ def trust(root, accept=False):
             except OSError:
                 pass
         except OSError as e:
-            return f"TRUST=ERROR the approval could not be recorded in {norm(store.parent)} ({e}): nothing counts as approved here", 3
+            return (f"TRUST=ERROR the approval could not be recorded in {norm(store.parent)} ({e}; "
+                    "if running inside a workspace sandbox, re-run unsandboxed): nothing counts as approved here"), 3
+        if new_lock_text is not None:
+            write_lf(lock_p, new_lock_text)
+        note = commit_lock(root, TRUST_LOCK, "trusted instruction, settings and command files")
+        if "NOT committed:" in note and new_lock_text is not None:
+            # Roll back .factory/trust.json and store so a read-only-.git sandbox failure never wedges trust_status()
+            try:
+                git(root, "reset", "-q", "--", TRUST_LOCK)
+                if old_bytes is not None:
+                    lock_p.write_bytes(old_bytes)
+                else:
+                    lock_p.unlink(missing_ok=True)
+                if prev_store is not None:
+                    store.write_bytes(prev_store)
+                else:
+                    store.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return (f"TRUST=ERROR {TRUST_LOCK} could not be committed{note} "
+                    "(if running inside a sandbox where .git is read-only, re-run unsandboxed): nothing was changed"), 3
         mine = f"; {len(marks)} git-ignored file(s) among them are this machine's own: approved here, not listed in the lock" if marks else ""
         return f"TRUST=OK approved {len(cur)} file(s) -> {TRUST_LOCK}{note}{mine}", 0
     lines = [f"- {p}" for p in cur] if state != "OK" else []
@@ -6454,8 +6788,8 @@ MODEL_ROLES = [  # role, what it does, agent type the leader spawns
     ("web", "rendered localhost web checks (screenshots, console, overflow)", "web-tester"),
 ]
 DEPRECATED_MODEL_ROLES = {"verifier"}  # accepted silently in .factory.json "models" so upgraded repos stay warning-free
-HARNESSES = ("claude", "agy", "codex", "gemini", "cursor", "generic")
-HARNESS_ALIASES = {"antigravity": "agy"}
+HARNESSES = ("claude", "agy", "codex", "opencode", "gemini", "cursor", "generic")
+HARNESS_ALIASES = {"antigravity": "agy", "open-code": "opencode", "open_code": "opencode"}
 ROLE_TIERS = {
     "balanced": {"leader": "strong", "builder": "fast", "builder_risky": "strong", "reviewer": "strong", "recheck": "strong",
                  "security": "strong", "device": "fast", "advisor": "strong", "researcher": "strong", "challenger": "strong", "ui_reviewer": "strong", "web": "fast"},
@@ -6468,6 +6802,7 @@ HARNESS_MODELS = {
     "claude": {"frontier": "fable", "strong": "opus", "fast": "sonnet"},
     "agy": {"frontier": "neon", "strong": "carbon", "fast": "hydrogen"},
     "codex": {"frontier": "frontier", "strong": "strong", "fast": "fast"},
+    "opencode": {"frontier": "frontier", "strong": "strong", "fast": "fast"},
     "gemini": {"frontier": "frontier", "strong": "strong", "fast": "fast"},
     "cursor": {"frontier": "frontier", "strong": "strong", "fast": "fast"},
     "generic": {"frontier": "frontier", "strong": "strong", "fast": "fast"},
@@ -6556,12 +6891,13 @@ ADAPTER_END = "<!-- mandos:end -->"
 LEGACY_ADAPTER_START = "<!-- jeserac:start -->"
 LEGACY_ADAPTER_END = "<!-- jeserac:end -->"
 HARNESS_NOTES = {
-    "claude": "Claude Code reads `CLAUDE.md` (add `@AGENTS.md` if you keep custom rules in `AGENTS.md`) and loads `.factory/leader.md` on `SessionStart`. Portable `.agents/skills/factory-*/SKILL.md` skills let `agy`, Codex, Gemini CLI, and Cursor work side-by-side in the same repo.",
-    "agy": "Google Antigravity (`agy` CLI / IDE / App) reads `AGENTS.md` and `GEMINI.md` (keep <=24 KB each) plus `.agents/skills/factory-*/SKILL.md` (`/factory-*`), and optional `.agents/hooks.json` (`adapter agy --write --hooks`). Core enforcement runs in `gate.sh`, `.githooks/`, `box.sh`, and CI.",
-    "codex": "Codex reads `AGENTS.md` and `.agents/skills/factory-*/SKILL.md` (`/factory-*`) natively. Core enforcement runs in `gate.sh`, `.githooks/`, `box.sh`, and CI.",
-    "gemini": "Gemini CLI reads `AGENTS.md` (or `@AGENTS.md` in `GEMINI.md`) and `.agents/skills/factory-*/SKILL.md` (`/factory-*`). Core enforcement runs in `gate.sh`, `.githooks/`, `box.sh`, and CI.",
-    "cursor": "Cursor reads `AGENTS.md` and `.agents/skills/factory-*/SKILL.md` (`/factory-*`). Core enforcement runs in `gate.sh`, `.githooks/`, `box.sh`, and CI.",
-    "generic": "Any agent harness that reads `AGENTS.md` and `.agents/skills/`. Core enforcement runs in `gate.sh`, `.githooks/`, `box.sh`, and CI.",
+    "claude": "Claude Code reads `CLAUDE.md` (add `@AGENTS.md` if you keep custom rules in `AGENTS.md`) and loads `.factory/leader.md` on `SessionStart`. Portable `.agents/skills/factory-*/SKILL.md` skills let `agy`, Codex, OpenCode, Gemini CLI, and Cursor work side-by-side in the same repo.",
+    "agy": "Google Antigravity (`agy` CLI / IDE / App) reads `AGENTS.md` and `GEMINI.md` (keep <=24 KB each) plus `.agents/skills/factory-*/SKILL.md` (`/factory-*`), and optional `.agents/hooks.json` (`adapter agy --write --hooks`). Subagents spawned via `invoke_subagent` get full role isolation (`implementer`, `reviewer`, `security-reviewer`, `ui-reviewer`, ...). Core enforcement runs in `gate.sh`, `.githooks/`, `box.sh`, and CI.",
+    "codex": "Codex reads `AGENTS.md` and `.agents/skills/factory-*/SKILL.md` (`/factory-*`) natively. Set `FACTORY_AGENT_ROLE=<role>` when spawning sub-sessions with hooks. Core enforcement runs in `gate.sh`, `.githooks/`, `box.sh`, and CI.",
+    "opencode": "OpenCode reads `AGENTS.md` and `.agents/skills/factory-*/SKILL.md` (`/factory-*`) natively. Subagent hooks honor `agent_id`/`agent_type` or `FACTORY_AGENT_ROLE=<role>`. Core enforcement runs in `gate.sh`, `.githooks/`, `box.sh`, and CI.",
+    "gemini": "Gemini CLI reads `AGENTS.md` (or `@AGENTS.md` in `GEMINI.md`) and `.agents/skills/factory-*/SKILL.md` (`/factory-*`), and `factory.py hook` speaks Gemini `BeforeTool`/`SessionStart`/`AfterAgent` JSON natively. Core enforcement runs in `gate.sh`, `.githooks/`, `box.sh`, and CI.",
+    "cursor": "Cursor reads `AGENTS.md` and `.agents/skills/factory-*/SKILL.md` (`/factory-*`), and `factory.py hook` speaks Cursor `beforeShellExecution` JSON natively. Core enforcement runs in `gate.sh`, `.githooks/`, `box.sh`, and CI.",
+    "generic": "Any agent harness that reads `AGENTS.md` and `.agents/skills/` (set `FACTORY_AGENT_ROLE=<role>` for sub-session hook isolation). Core enforcement runs in `gate.sh`, `.githooks/`, `box.sh`, and CI.",
 }
 
 
@@ -6575,16 +6911,16 @@ def _text_outside_adapter(text):
 
 
 def _agy_hooks_spec():
-    cmd_ss = ("python -I ../scripts/factory.py hook session_state "
-              "|| python3 -I ../scripts/factory.py hook session_state "
-              "|| py -3 -I ../scripts/factory.py hook session_state")
-    cmd_gd = ("python -I ../scripts/factory.py hook guard "
-              "|| python3 -I ../scripts/factory.py hook guard "
-              "|| py -3 -I ../scripts/factory.py hook guard")
+    cmd_ss = ("python -I -B ../scripts/factory.py hook session_state "
+              "|| python3 -I -B ../scripts/factory.py hook session_state "
+              "|| py -3 -I -B ../scripts/factory.py hook session_state")
+    cmd_gd = ("python -I -B ../scripts/factory.py hook guard "
+              "|| python3 -I -B ../scripts/factory.py hook guard "
+              "|| py -3 -I -B ../scripts/factory.py hook guard")
     return {
         "SessionStart": [{"type": "command", "command": cmd_ss, "timeout": 20}],
         "PreToolUse": [{
-            "matcher": "run_command|write_file|write_to_file|create_file|edit_file|replace_file_content|multi_replace_file_content",
+            "matcher": "run_command|write_file|write_to_file|create_file|edit_file|replace_file_content|multi_replace_file_content|invoke_subagent|send_message|ask_question",
             "hooks": [{"type": "command", "command": cmd_gd, "timeout": 30}],
         }],
     }
@@ -6798,7 +7134,7 @@ def cost_trend(root):
             continue
         win = re.search(r"Window:\s*(\d{4}-\d{2}-\d{2})", t)
         out = sum(unfmt(m.group(1)) for m in re.finditer(r"(?m)^\|\s*[a-z ]+\s*\|\s*\d+\s*\|\s*\d+\s*\|\s*([\d.]+[Mk]?)\s*\|", t))
-        trows = re.findall(r"(?m)^\|\s*((?:T\d{2,}|[A-Za-z][A-Za-z0-9]*-\d+))\s*\|\s*\d+\s*\|\s*(\d+)\s*\|", t)
+        trows = re.findall(r"(?m)^\|\s*((?:T\d{2,}|[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+))\s*\|\s*\d+\s*\|\s*(\d+)\s*\|", t)
         n = len(trows) or 1
         fixes = sum(int(x) for _, x in trows)
         rows.append((win.group(1) if win else time.strftime("%Y-%m-%d", time.localtime(f.stat().st_mtime)),
@@ -6824,10 +7160,10 @@ def cost_trend(root):
 
 # ------------------------------------------------------------------ export (the client's copy, without the kit)
 
-EXPORT_ALWAYS = [".factory", ".claude", ".agents", ".agent", ".gemini", ".impeccable", ".tasks", ".githooks", "docs/specs", "docs/feature-map.md", "docs/guardrails.md", "docs/review-evals.md", "docs/invariants.md", "docs/kit-notes.md", "CLAUDE.md",
+EXPORT_ALWAYS = [".factory", ".claude", ".agents", ".agent", ".gemini", ".cursor", ".opencode", ".codex", ".impeccable", ".tasks", ".githooks", "docs/specs", "docs/feature-map.md", "docs/guardrails.md", "docs/review-evals.md", "docs/invariants.md", "docs/kit-notes.md", "CLAUDE.md",
                  "CLAUDE.local.md", "AGENTS.md", "GEMINI.md", ".cursorrules", "REVIEW.md", ".worktreeinclude", ".mcp.json", ".factory.json"]
 LEAK_RULES = [("AI attribution", r"(?i)\bclaude\b|\bantigravity\b|anthropic|co-authored-by|generated with"),
-              ("kit path", r"\.tasks/|docs/specs/|\.factory/|\.claude/|\.agents/|\.agent/|\.gemini/"),
+              ("kit path", r"\.tasks/|docs/specs/|\.factory/|\.claude/|\.agents/|\.agent/|\.gemini/|\.cursor/|\.opencode/|\.codex/"),
               ("kit result line", r"\b(?:GATE|VERDICT|DEVICE|WEB|ADVICE)=[A-Z]"),
               ("kit script", r"\bscripts/(?:gate|factory|hook|adb|device|web|launch-leader|selftest|box)\b|\bfactory\.py\b|\bgate\.(?:sh|cmd)\b|\bbox\.sh\b|\bdevice\.sh\b|\bweb\.sh\b")]
 ID_IN_COMMENT = ("task ID in a comment", r"(?:#|//|/\*|<!--|\*)[^\n]*\b(?:T\d{2,}|FIX-\d+)\b")
@@ -6978,7 +7314,10 @@ def export(root, out, mode="history", branch=None, test_cmd=None, message="Initi
 ROLE = {"implementer": "builder", "fork": "builder", "reviewer": "reviewer", "security-reviewer": "security reviewer",
         "ui-reviewer": "ui reviewer", "device-tester": "device tester", "web-tester": "web tester",
         "advisor": "advisor", "researcher": "researcher", "challenger": "challenger"}
-TASKFILE_RE = re.compile(r"\.tasks/((?:T\d{2,}|[A-Za-z][A-Za-z0-9]*-\d+))\.md")
+TASKFILE_RE = re.compile(
+    r"\.tasks/(?!(?:AUTOPILOT|STATE|DECISIONS|REALITY|TODO|LAUNCH|CARRY|ADHOC|PRECOMMIT|PREMERGE|INIT)\.md\b)([A-Za-z0-9][A-Za-z0-9_-]*)\.md\b",
+    re.I,
+)
 
 
 def utc_bound(s, end=False):
@@ -7971,7 +8310,7 @@ def _review_rows(root, name=None):
     if name is None:
         return raw
     targets = {f".tasks/{name}.review.md", f".tasks/{name}.sec.md", f".tasks/{name}.ui.md"}
-    is_task = bool(ID_RE.fullmatch(name))
+    is_task = is_task_id(root, name)
     cur_feat = state_feature(root)[0] if is_task else ""
     matched = [r for r in raw if r[1] in targets]
     if not (is_task and cur_feat):
@@ -8076,7 +8415,7 @@ def _sync_disk_reviews(root, name):
     on disk with a valid `VERDICT:` line so `review-status`, `check-commit`, and `review-waive` enforce them everywhere."""
     if not NAME_OK.match(name or ""):
         return
-    is_task = bool(ID_RE.fullmatch(name))
+    is_task = is_task_id(root, name)
     cur_feat = state_feature(root)[0] if is_task else ""
     all_raw = _review_rows(root)
     existing = {row[1]: row for row in _review_rows(root, name)}
@@ -8919,7 +9258,7 @@ def architecture(root):
         why = "no `As of: <commit> <date>` line that names a commit of this repository"
     else:
         names = git(root, "-c", "core.quotePath=false", "diff", "--name-only", sha, "HEAD")[1].splitlines()
-        skip = re.compile(r"(?i)^(docs|\.tasks|\.factory|\.claude|\.github|\.githooks|\.vscode)/|^\.factory\.json$|\.(md|lock|snap|png|jpe?g|svg|gif|webp)$|(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$")
+        skip = re.compile(r"(?i)^(docs|\.tasks|\.factory|\.claude|\.agents|\.agent|\.gemini|\.cursor|\.opencode|\.codex|\.github|\.githooks|\.vscode)/|^\.factory\.json$|\.(md|lock|snap|png|jpe?g|svg|gif|webp)$|(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$")
         changed = sum(1 for n in names if n and not skip.search(n) and not TEST_FILE_RE.search(n))
         if changed > limit:
             why = f"{changed} source files changed since {sha[:7]} (limit {limit})"
@@ -9318,7 +9657,7 @@ def telemetry_summary(root, since=None, until=None, feature=None, last=None, as_
     b_by_step = {}
     for e in boxes:
         raw_cmd = str(e.get("cmd") or "run")
-        st_k = str(e.get("step") or ("manual" if raw_cmd == "run" else raw_cmd) or "manual")
+        st_k = str(e.get("step") or raw_cmd or "run")
         cur_b = b_by_step.setdefault(st_k, [0, 0])
         cur_b[0] += 1
         cur_b[1] += int(e.get("secs") or 0)
@@ -9588,7 +9927,7 @@ def stale_task_files(root, days):
         except OSError:
             continue
         rel = norm(p.relative_to(td))
-        if re.fullmatch(r"edits-[\w-]+\.json", rel) or re.fullmatch(r"web/\.auth-[\w.\-]+\.json", rel):
+        if re.fullmatch(r"edits-[\w-]+\.json", rel) or rel == ".subagents-cache.json" or re.fullmatch(r"web/\.auth-[\w.\-]+\.json", rel):
             if age > 86400:
                 out.append((p, rel, size))
         elif rx.search(rel) and age > days * 86400 and not in_progress(rel) and not is_cited(rel):

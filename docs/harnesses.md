@@ -1,4 +1,4 @@
-# Using mandos with any harness (Antigravity `agy` CLI, Codex, Gemini CLI, Cursor, generic)
+# Using mandos with any harness (Antigravity `agy` CLI, Codex, OpenCode, Gemini CLI, Cursor, generic)
 
 Mandos splits into three progressive layers recorded in `.factory/kit.json` (`layers`):
 
@@ -21,7 +21,7 @@ Mandos splits into three progressive layers recorded in `.factory/kit.json` (`la
 | Signed gate stamp before any commit | `scripts/gate.sh` + `.githooks/pre-commit` |
 | Task `Owns:` scope enforcement | `scripts/gate.sh` (`class=owns` via `factory.py check-owns <ID>`) |
 | Review validity on task commits (including `.tasks/*.review.md` on disk) | `.githooks/commit-msg` (`factory.py check-commit` + `review-record`) |
-| No AI attribution trailers (Claude, Antigravity/`agy`, Codex, Gemini, Cursor, Copilot) | `.githooks/commit-msg` |
+| No AI attribution trailers (Claude, Antigravity/`agy`, Codex, OpenCode, Gemini, Cursor, Copilot) | `.githooks/commit-msg` |
 | No silent scanner suppressions or source escape hatches | `scripts/gate.sh` + `.githooks/commit-msg` + CI |
 | Offline container execution & signed dependency installs | `scripts/box.sh` + `scripts/gate.sh` |
 | Localhost-only headless web UI & mobile checks | `scripts/web.sh` + `scripts/device.sh` |
@@ -39,16 +39,21 @@ Claude Code adds fast feedback and optional UI mods on top of the same core guar
 | `Stop` | Sends the leader back once when a cloud session, the device lock or an autopilot run was left open. |
 | `PermissionDenied` | Logs each call auto mode refused to `.tasks/denials.md`. |
 
-Without Claude Code hooks, the gate, git hooks, and CI still enforce every guarantee — and **Google Antigravity (`agy` CLI / IDE / App)** can also enable workspace protojson hooks in `.agents/hooks.json` via `adapter agy --write --hooks`:
+Without Claude Code hooks, the gate, git hooks, and CI still enforce every guarantee — and `factory.py hook` also speaks **Google Antigravity (`agy` CLI / IDE / App)** protojson hooks (`.agents/hooks.json` via `adapter agy --write --hooks`), **Gemini CLI** hooks (`BeforeTool` / `SessionStart` / `AfterAgent`), **Cursor** shell hooks (`beforeShellExecution`), **OpenCode** / Claude-compatible JSON hooks, and CLI sub-process isolation via `FACTORY_AGENT_ROLE`:
 
 | Antigravity `.agents/hooks.json` event | What it does |
 |---|---|
-| `PreToolUse` | Translates camelCase `toolCall` payloads (`run_command`, `write_file`, `edit_file`, etc.) into the same Mandos guard check and emits strict protojson (`{"decision": "deny", "reason": "..."}` or `{}`). |
-| `SessionStart` | Injects `.factory/leader.md`, active feature/task state, open `.tasks/CARRY.md` count, and any `TRUST=CHANGED` warning via `{"injectSteps": [{"systemMessage": ...}]}`. |
+| `PreToolUse` | Translates camelCase `toolCall` payloads (`run_command`, `write_file`, `edit_file`, `invoke_subagent`, `send_message`, `ask_question`, etc.) into the Mandos guard check and emits strict protojson (`{"decision": "deny", "reason": "..."}` or `{}`). Automatically resolves subagent identity and role (`implementer`, `reviewer`, `security-reviewer`, ...) from Antigravity's subagent descriptor (`<brain>/<parent>/.system_generated/subagents/<conversationId>.json`), enforces read-only repo protection on reviewers, tracks `.tasks/.active-builder` and review round caps on `invoke_subagent`, and validates `GATE=PASS` / `VERDICT=` evidence + records `.tasks/reviews.log` on `send_message`. |
+| `SessionStart` | Injects `.factory/leader.md`, active feature/task state, open `.tasks/CARRY.md` count, and any `TRUST=CHANGED` warning via `{"injectSteps": [{"systemMessage": ...}]}` on the **leader** conversation only (subagent sessions receive `{}` so leader backlog/state never leaks into subagent context). |
+
+### Universal subagent isolation across Codex, OpenCode, Gemini CLI, and Cursor
+
+- **Hook protocols normalized automatically:** `python -I -B scripts/factory.py hook <guard|session_state|subagent_stop|stop>` auto-detects Claude Code / OpenCode JSON (`hookSpecificOutput`), Antigravity protojson (`decision` / `injectSteps`), Gemini CLI (`BeforeTool` / `SessionStart` / `AfterAgent`), and Cursor (`beforeShellExecution`: `{"permission": "allow"|"deny"}`).
+- **CLI sub-process subagents (`FACTORY_AGENT_ROLE`):** When a leader spawns a fresh CLI worker (`codex exec`, `opencode run`, `gemini -p`, or a shell runner), set `FACTORY_AGENT_ROLE=implementer` (or `reviewer`, `security-reviewer`, `ui-reviewer`, `web-tester`, `device-tester`, `researcher`, `challenger`, `advisor`) and optional `FACTORY_AGENT_ID=<id>` in its environment so `factory.py hook` enforces subagent `Owns:`, protected-file blocks, read-only reviewer guarantees, and `SessionStart` isolation automatically.
 
 ### Recording review verdicts outside Claude Code
 
-In Claude Code, `SubagentHandback` automatically records reviewer verdicts into `.tasks/reviews.log` bound to the current git tree. In `agy`, Codex, Gemini CLI, or Cursor:
+In Claude Code (`SubagentHandback`) and Antigravity with `.agents/hooks.json` (`send_message`), reviewer verdicts are verified and recorded into `.tasks/reviews.log` automatically. In Codex, OpenCode, Gemini CLI, Cursor, or `agy` without hooks:
 
 - Run `python scripts/factory.py review-record .tasks/<ID|feature>.<review|sec|ui>.md` right after a fresh reviewer writes its report (verifies `VERDICT: APPROVE|CHANGES` and any triggered `.factory/checks.md` items, then binds the verdict to the `.pack.md` or current tree).
 - As a safety net, `factory.py review-status`, `review-waive`, and `.githooks/commit-msg` also auto-sync unrecorded `.tasks/<name>.{review,sec,ui}.md` files from disk (scoped to the active feature in `.tasks/STATE.md`), so an unfixed `VERDICT: CHANGES` still blocks commits even if `review-record` was forgotten.
@@ -69,14 +74,14 @@ python scripts/factory.py trust --accept
 - Future `python scripts/factory.py upgrade "<path to mandos>/kit" --apply` runs automatically refresh `.agents/skills/factory-*/SKILL.md` whenever `.agents/skills/` is present.
 - To launch `agy` with all mapped `read_only_dirs` passed as `--add-dir`: `python scripts/factory.py dirs --launch --agy`.
 - To use `agy` CLI as an automated cross-model reviewer from Claude Code (or vice versa), set `"second_opinion_cmd": "agy --disable-slash-commands -p < \"$FACTORY_PROMPT\""` in `.factory.json`.
-- **Windows sandbox note:** Under `agy --sandbox` on Windows, MSYS2 Git Bash (`usr\bin\bash.exe`) cannot initialize inside the Windows AppContainer (`0xC0000022`), so approve `bash scripts/gate.sh` and `git commit` to run outside the terminal sandbox on Windows.
+- **Sandboxed execution note (`agy`, Codex `workspace-write`, Gemini CLI):** Commands that access Docker, `.git/`, `~/.factory/`, or external directories (`gate.sh`, `box.sh`, `web.sh`, `device.sh`, `trust --accept`, `commit-protected`, `upgrade <external-dir>`, and `git commit`) require host/unsandboxed execution. `trust --accept` writes `~/.factory/trust/<hash>.sig` atomically before touching `.factory/trust.json` (and rolls back cleanly if `.git/` is read-only), so a blocked sandbox attempt never leaves `.factory/trust.json` dirty. On Windows under `agy --sandbox`, MSYS2 Git Bash (`usr\bin\bash.exe`) also requires unsandboxed execution (`0xC0000022`); PowerShell full-path invocations (`& "C:\Program Files\Git\bin\bash.exe" scripts/gate.sh ...`) are supported natively by the guard.
 
 ### Option B: Standalone `agy` CLI (`--core-only`)
 Follow the steps below with `"harness": "agy"` (or `"antigravity"`) and `python scripts/factory.py adapter agy --write --hooks`.
 
-## Setup for Antigravity (`agy`), Codex, Gemini CLI, Cursor, or a generic harness
+## Setup for Antigravity (`agy`), Codex, OpenCode, Gemini CLI, Cursor, or a generic harness
 
-1. Create `.factory.json` with your `"harness"` (`"agy"`, `"codex"`, `"gemini"`, `"cursor"`, or `"generic"`) and `"box"` + `"box_mode"` (`"ship"` for fast host task gates + Docker at ship/deps/probes, `"strict"` for full container lockdown, or `"off"` when no container is used; legacy `"no_box": "<reason>"` also works):
+1. Create `.factory.json` with your `"harness"` (`"agy"`, `"codex"`, `"opencode"`, `"gemini"`, `"cursor"`, or `"generic"`) and `"box"` + `"box_mode"` (`"ship"` for fast host task gates + Docker at ship/deps/probes, `"strict"` for full container lockdown, or `"off"` when no container is used; legacy `"no_box": "<reason>"` also works):
    ```json
    { "harness": "agy", "box": "node", "box_mode": "ship", "models_preset": "balanced", "gate_attempts": 3 }
    ```
@@ -91,7 +96,7 @@ Follow the steps below with `"harness": "agy"` (or `"antigravity"`) and `python 
    python scripts/factory.py adapter --write
    ```
    - **Antigravity (`agy` CLI / IDE / App):** reads `AGENTS.md`, `GEMINI.md`, `.agents/skills/factory-*/SKILL.md`, and optional `.agents/hooks.json` (`adapter agy --write --hooks`).
-   - **Codex / Cursor:** read `AGENTS.md` and `.agents/skills/factory-*/SKILL.md` natively at repo root.
+   - **Codex / OpenCode / Cursor:** read `AGENTS.md` and `.agents/skills/factory-*/SKILL.md` natively at repo root.
    - **Gemini CLI:** reads `AGENTS.md` (or add `@AGENTS.md` to `GEMINI.md`).
    - **Claude Code + another harness:** keep `CLAUDE.md` (add `@AGENTS.md` only if you put custom project rules outside the `<!-- mandos:start -->` block in `AGENTS.md`).
 4. Put your stack's commands in `scripts/gate.cmd`, `scripts/gate.deps.cmd` and `scripts/gate.full.cmd`: one line each,
@@ -126,7 +131,7 @@ Follow the steps below with `"harness": "agy"` (or `"antigravity"`) and `python 
 
 Presets (`balanced`, `quality`, `economy`) assign every role an abstract capability tier, mapped per harness:
 
-| Tier | `claude` | `agy` (`antigravity`) | `codex` / `gemini` / `cursor` / `generic` |
+| Tier | `claude` | `agy` (`antigravity`) | `codex` / `opencode` / `gemini` / `cursor` / `generic` |
 |---|---|---|---|
 | `frontier` | `fable` | `neon` *(Gemini 4 Neon)* | `frontier` *(pin your preferred model ID in `.factory.json` `"models"`)* |
 | `strong` | `opus` | `carbon` *(Gemini 4 Carbon)* | `strong` |

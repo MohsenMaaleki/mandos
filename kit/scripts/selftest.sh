@@ -3458,6 +3458,238 @@ err_txt, rc = factory.telemetry_cmd(root, ["--last", "bogus"])
 assert rc == 2 and err_txt.startswith("TELEMETRY=ERROR"), (rc, err_txt)
 PY
 rm -f .tasks/reviews.log .tasks/telemetry.jsonl .tasks/T01.review.md .tasks/STATE.md
+
+# 0.3.5 regressions: universal multi-harness subagent isolation (agy brain descriptor, FACTORY_AGENT_ROLE, Gemini BeforeTool, Cursor beforeShellExecution, OpenCode), Windows PowerShell full-path bash.exe, counted non-numeric .tasks/<ID>.md gate, atomic trust --accept rollback, doctor/gate.sh --check blocked-by-trust WARN, telemetry legacy run step
+# 1. OpenCode harness + .cursor/.opencode/.codex protection & box_sync_out refusal + adapter hooks python -I -B
+o="$(fa models --harness open-code | tail -1)"
+case "$o" in "MODELS=OK preset=balanced harness=opencode"*) ok ;; *) bad "0.3.5 open-code alias -> opencode models failed: $o";; esac
+fa adapter agy --write --hooks >/dev/null
+grep -q 'python -I -B ../scripts/factory.py hook' .agents/hooks.json \
+  && grep -q 'invoke_subagent|send_message|ask_question' .agents/hooks.json \
+  && ok || bad "0.3.5 .agents/hooks.json should use python -I -B and match invoke_subagent|send_message|ask_question"
+rm -rf .agents AGENTS.md
+for pdir in .cursor/rules/r.mdc .opencode/agent/a.md .codex/config.toml; do
+  denied "$(AG 1 Edit "{\"file_path\":\"$AW/$pdir\"}")" "0.3.5 Edit($pdir) protected"
+  denied "$(AG 1 Bash "$(gb "echo x > $pdir")")" "0.3.5 Bash write to $pdir protected"
+done
+for p in .cursor .cursor/rules .opencode .codex/config.toml; do so2 "$p" && bad "0.3.5 box_sync_out should refuse '$p'" || ok; done
+
+# 2. Universal multi-harness subagent detection, SessionStart isolation, read-only reviewer, Windows PowerShell full-path bash.exe, invoke_subagent & send_message, Gemini CLI & Cursor protocols
+"$PYC" -I -B - <<'PY' && ok || bad "0.3.5 universal multi-harness hook & subagent isolation failed"
+import json, os, subprocess, sys, tempfile
+from pathlib import Path
+
+root = Path(".").resolve()
+py = sys.executable
+
+def run_hook(ev, payload, extra_env=None):
+    env = dict(os.environ)
+    env.pop("FACTORY_AGENT_ROLE", None)
+    env.pop("FACTORY_AGENT_ID", None)
+    if extra_env:
+        env.update(extra_env)
+    r = subprocess.run([py, "-I", "-B", "scripts/factory.py", "hook", ev], cwd=root,
+                       input=json.dumps(payload), text=True, capture_output=True, env=env)
+    assert r.returncode == 0, f"hook {ev} exited {r.returncode}: {r.stderr}"
+    return r.stdout.strip()
+
+with tempfile.TemporaryDirectory() as bd:
+    brain = Path(bd) / ".gemini" / "antigravity-cli" / "brain"
+    leader_cid = "11111111-1111-1111-1111-111111111111"
+    impl_cid = "22222222-2222-2222-2222-222222222222"
+    rev_cid = "33333333-3333-3333-3333-333333333333"
+    sub_dir = brain / leader_cid / ".system_generated" / "subagents"
+    sub_dir.mkdir(parents=True)
+    (brain / impl_cid).mkdir(parents=True)
+    (brain / rev_cid).mkdir(parents=True)
+    (sub_dir / f"{impl_cid}.json").write_text(json.dumps({
+        "conversationId": impl_cid,
+        "subagentDescriptor": {"typeName": "implementer", "role": "FIX-AUDIT Builder"},
+    }), encoding="utf-8")
+    (sub_dir / f"{rev_cid}.json").write_text(json.dumps({
+        "conversationId": rev_cid,
+        "subagentDescriptor": {"typeName": "reviewer", "role": "Independent Code Reviewer"},
+    }), encoding="utf-8")
+
+    # Leader SessionStart injects leader state; subagent SessionStart returns {} (zero leader context leak)
+    l_ss = json.loads(run_hook("session_state", {
+        "hookEventName": "SessionStart", "cwd": str(root),
+        "conversationId": leader_cid, "artifactDirectoryPath": str(brain / leader_cid),
+    }))
+    assert l_ss.get("injectSteps"), f"leader SessionStart missing injectSteps: {l_ss}"
+    s_ss = run_hook("session_state", {
+        "hookEventName": "SessionStart", "cwd": str(root),
+        "conversationId": impl_cid, "artifactDirectoryPath": str(brain / impl_cid),
+    })
+    assert s_ss == "{}", f"agy subagent SessionStart leaked leader state: {s_ss}"
+
+    # agy implementer subagent: blocks protected AGENTS.md & host pnpm test in strict box, allows Windows full-path Git Bash box.sh run & gate.sh
+    old_fcfg = (root / ".factory.json").read_bytes()
+    (root / ".factory.json").write_text('{"box": "node", "box_mode": "strict", "gate_attempts": 3}\n', encoding="utf-8")
+    try:
+        impl_base = {"hookEventName": "PreToolUse", "cwd": str(root),
+                     "conversationId": impl_cid, "artifactDirectoryPath": str(brain / impl_cid)}
+        d1 = run_hook("guard", dict(impl_base, toolCall={"id": "1", "name": "edit_file",
+            "args": {"Path": str(root / "AGENTS.md"), "Edits": [{"Target": "a", "Replacement": "b"}]}}))
+        assert '"decision": "deny"' in d1, f"agy implementer edit_file on AGENTS.md not denied: {d1}"
+        d2 = run_hook("guard", dict(impl_base, toolCall={"id": "2", "name": "run_command",
+            "args": {"CommandLine": "pnpm test"}}))
+        assert '"decision": "deny"' in d2, f"agy implementer host pnpm test in strict box not denied: {d2}"
+        win_cmd = r'& "C:\Program Files\Git\bin\bash.exe" scripts/box.sh run "pnpm run \"/^(format:check|lint|typecheck)$/\" && node --test a.mjs"'
+        a1 = run_hook("guard", dict(impl_base, toolCall={"id": "3", "name": "run_command",
+            "args": {"CommandLine": win_cmd}}))
+        assert a1 == "{}", f"Windows PowerShell full-path bash.exe box.sh run wrongly denied: {a1}"
+        win_gate = r'& "C:\Program Files\Git\bin\bash.exe" scripts/gate.sh FIX-AUDIT'
+        a2 = run_hook("guard", dict(impl_base, toolCall={"id": "4", "name": "run_command",
+            "args": {"CommandLine": win_gate}}))
+        assert a2 == "{}", f"Windows PowerShell full-path bash.exe gate.sh wrongly denied: {a2}"
+    finally:
+        (root / ".factory.json").write_bytes(old_fcfg)
+
+    # agy reviewer subagent: read-only on repo files & mutating git, allowed on .tasks/*.review.md
+    rev_base = {"hookEventName": "PreToolUse", "cwd": str(root),
+                "conversationId": rev_cid, "artifactDirectoryPath": str(brain / rev_cid)}
+    rd1 = run_hook("guard", dict(rev_base, toolCall={"id": "5", "name": "write_file",
+        "args": {"Path": str(root / "src" / "a.ts"), "Content": "bad"}}))
+    assert '"decision": "deny"' in rd1 and "read-only" in rd1, f"reviewer repo write not denied: {rd1}"
+    rd2 = run_hook("guard", dict(rev_base, toolCall={"id": "6", "name": "run_command",
+        "args": {"CommandLine": "git checkout -- src"}}))
+    assert '"decision": "deny"' in rd2, f"reviewer mutating git not denied: {rd2}"
+    ra1 = run_hook("guard", dict(rev_base, toolCall={"id": "7", "name": "write_file",
+        "args": {"Path": str(root / ".tasks" / "FIX-AUDIT.review.md"), "Content": "# Review\nVERDICT: APPROVE\n"}}))
+    assert ra1 == "{}", f"reviewer writing .tasks/FIX-AUDIT.review.md denied: {ra1}"
+
+    # agy send_message handback verification: rejects missing stamp, accepts trailing " — ..." summary & records review_note
+    bad_hb = run_hook("guard", dict(impl_base, toolCall={"id": "8", "name": "send_message",
+        "args": {"Recipient": leader_cid, "Message": "GATE=PASS files=1 deviations=none task=NOPE — summary"}}))
+    assert '"decision": "deny"' in bad_hb, f"unverified agy send_message GATE=PASS not denied: {bad_hb}"
+    (root / ".tasks" / "FIX-AUDIT.review.md").write_text("## Findings\nNone.\n\nVERDICT: APPROVE\n", encoding="utf-8")
+    ok_rev_hb = run_hook("guard", dict(rev_base, toolCall={"id": "9", "name": "send_message",
+        "args": {"Recipient": leader_cid, "Message": "VERDICT=APPROVE findings=0 file=.tasks/FIX-AUDIT.review.md — clean"}}))
+    assert ok_rev_hb == "{}", f"valid agy reviewer send_message denied: {ok_rev_hb}"
+    assert "FIX-AUDIT.review.md APPROVE" in (root / ".tasks" / "reviews.log").read_text(encoding="utf-8")
+    (root / ".tasks" / "FIX-AUDIT.review.md").unlink(missing_ok=True)
+    (root / ".tasks" / "reviews.log").unlink(missing_ok=True)
+
+    # Leader invoke_subagent writes .active-builder for implementer
+    leader_base = {"hookEventName": "PreToolUse", "cwd": str(root),
+                   "conversationId": leader_cid, "artifactDirectoryPath": str(brain / leader_cid)}
+    inv_ok = run_hook("guard", dict(leader_base, toolCall={"id": "10", "name": "invoke_subagent",
+        "args": {"TypeName": "implementer", "Role": "Builder", "Prompt": "Build .tasks/T99.md"}}))
+    assert inv_ok == "{}" and (root / ".tasks" / ".active-builder").is_file(), f"invoke_subagent implementer failed: {inv_ok}"
+    (root / ".tasks" / ".active-builder").unlink(missing_ok=True)
+    (root / ".tasks" / ".subagents-cache.json").unlink(missing_ok=True)
+
+    # FACTORY_AGENT_ROLE env isolation (Codex / OpenCode / generic CLI worker)
+    env_ss = run_hook("session_state", {"hook_event_name": "SessionStart", "cwd": str(root)},
+                      extra_env={"FACTORY_AGENT_ROLE": "reviewer"})
+    assert env_ss == "", f"FACTORY_AGENT_ROLE SessionStart leaked leader state: {env_ss}"
+    env_d = run_hook("guard", {"hook_event_name": "PreToolUse", "cwd": str(root), "tool_name": "Write",
+                               "tool_input": {"file_path": str(root / "src" / "a.ts"), "content": "x"}},
+                     extra_env={"FACTORY_AGENT_ROLE": "reviewer"})
+    assert '"permissionDecision": "deny"' in env_d, f"FACTORY_AGENT_ROLE=reviewer write not denied: {env_d}"
+
+    # Gemini CLI BeforeTool protocol & Cursor beforeShellExecution protocol
+    gem_d = json.loads(run_hook("guard", {"hook_event_name": "BeforeTool", "cwd": str(root), "tool_name": "write_file",
+                                          "tool_input": {"file_path": str(root / "AGENTS.md"), "content": "x"}},
+                                extra_env={"FACTORY_AGENT_ROLE": "implementer"}))
+    assert gem_d.get("decision") == "deny", f"Gemini BeforeTool deny format wrong: {gem_d}"
+    cur_d = json.loads(run_hook("guard", {"hook_event_name": "beforeShellExecution", "cwd": str(root),
+                                          "command": "echo bad > .tasks/.gate-pass"},
+                                extra_env={"FACTORY_AGENT_ROLE": "implementer"}))
+    assert cur_d.get("permission") == "deny", f"Cursor beforeShellExecution deny format wrong: {cur_d}"
+    cur_a = json.loads(run_hook("guard", {"hook_event_name": "beforeShellExecution", "cwd": str(root),
+                                          "command": "git status"},
+                                extra_env={"FACTORY_AGENT_ROLE": "implementer"}))
+    assert cur_a.get("permission") == "allow", f"Cursor beforeShellExecution allow format wrong: {cur_a}"
+PY
+
+# 3. Counted non-numeric task ID with .tasks/FIX-AUDIT.md (Owns:, acceptance test proof, no accept=0 on precommit)
+TG5="$(mktemp -d)"; git -C "$TG5" init -q -b main
+git -C "$TG5" config user.email t@e; git -C "$TG5" config user.name t
+mkdir -p "$TG5/scripts" "$TG5/.factory" "$TG5/.githooks" "$TG5/.tasks" "$TG5/src"
+cp "$PLUG/scripts/factory.py" "$PLUG/scripts/gate.sh" "$PLUG/scripts/box.sh" "$TG5/scripts/"
+cp "$PLUG/.factory/kit.json" "$TG5/.factory/kit.json"
+cp "$PLUG/.githooks/pre-commit" "$PLUG/.githooks/commit-msg" "$TG5/.githooks/"
+printf '{"box_mode":"off","gate_attempts":3}\n' > "$TG5/.factory.json"
+printf 'echo "PASS validates audit fix"\n' > "$TG5/scripts/gate.cmd"
+printf 'true\n' > "$TG5/scripts/gate.deps.cmd"
+printf 'echo "PASS validates audit fix"\n' > "$TG5/scripts/gate.full.cmd"
+printf 'export const ok = 1;\n' > "$TG5/src/owned.mjs"
+printf 'export const other = 1;\n' > "$TG5/src/other.mjs"
+git -C "$TG5" add -A && git -C "$TG5" commit -qm "base"
+( cd "$TG5" && "$PYC" -I -B scripts/factory.py trust --accept >/dev/null )
+cat > "$TG5/.tasks/FIX-AUDIT.md" <<'EOF'
+# Task FIX-AUDIT: Fix audit issue
+
+Owns:
+- src/owned.mjs
+
+Acceptance -> check:
+- audit fix holds -> `validates audit fix`
+EOF
+( cd "$TG5" && "$PYC" -I -B scripts/factory.py baseline FIX-AUDIT >/dev/null )
+printf 'export const other = 2;\n' > "$TG5/src/other.mjs"
+printf 'export const ok = 2;\n' > "$TG5/src/owned.mjs"
+o="$(cd "$TG5" && bash scripts/gate.sh FIX-AUDIT 2>&1 || true)"
+printf '%s\n' "$o" | grep -q 'GATE=FAIL mode=task task=FIX-AUDIT rc=2 class=owns' && ok || bad "0.3.5 FIX-AUDIT should enforce class=owns: $o"
+git -C "$TG5" checkout -q HEAD -- src/other.mjs src/owned.mjs
+printf 'true\n' > "$TG5/scripts/gate.cmd"
+git -C "$TG5" add scripts/gate.cmd && git -C "$TG5" commit -qm "c1"
+( cd "$TG5" && "$PYC" -I -B scripts/factory.py trust --accept >/dev/null )
+( cd "$TG5" && "$PYC" -I -B scripts/factory.py baseline FIX-AUDIT >/dev/null )
+printf 'export const ok = 2;\n' > "$TG5/src/owned.mjs"
+o="$(cd "$TG5" && bash scripts/gate.sh FIX-AUDIT 2>&1 || true)"
+printf '%s\n' "$o" | grep -q 'GATE=FAIL mode=task task=FIX-AUDIT .*class=acceptance' && ok || bad "0.3.5 FIX-AUDIT should enforce class=acceptance: $o"
+git -C "$TG5" checkout -q HEAD -- src/owned.mjs
+printf 'echo "PASS validates audit fix"\n' > "$TG5/scripts/gate.cmd"
+git -C "$TG5" add scripts/gate.cmd && git -C "$TG5" commit -qm "c2"
+( cd "$TG5" && "$PYC" -I -B scripts/factory.py trust --accept >/dev/null )
+( cd "$TG5" && "$PYC" -I -B scripts/factory.py baseline FIX-AUDIT >/dev/null )
+printf 'export const ok = 2;\n' > "$TG5/src/owned.mjs"
+o="$(cd "$TG5" && bash scripts/gate.sh FIX-AUDIT 2>&1)"
+printf '%s\n' "$o" | grep -q 'GATE=PASS mode=task task=FIX-AUDIT .* accept=1 ' && ok || bad "0.3.5 FIX-AUDIT should pass with accept=1: $o"
+o_pre="$(cd "$TG5" && bash scripts/gate.sh precommit 2>&1)"
+case "$o_pre" in
+  *"GATE=PASS mode=task task=precommit"*"accept="*) bad "0.3.5 non-counted precommit should omit accept=0: $o_pre" ;;
+  *"GATE=PASS mode=task task=precommit"*) ok ;;
+  *) bad "0.3.5 precommit gate unexpected output: $o_pre" ;;
+esac
+
+# 4. Atomic trust --accept rollback when user signature dir or git commit fails + doctor/gate.sh --check blocked-by-trust WARN + telemetry legacy run step
+printf '# comment\n' >> "$TG5/scripts/gate.cmd"
+LOCK_BAD="$TG5/.blocked-lock-file"
+printf 'not-a-dir' > "$LOCK_BAD"
+o_tr="$(cd "$TG5" && FACTORY_LOCK_DIR="$LOCK_BAD" "$PYC" -I -B scripts/factory.py trust --accept 2>&1 || true)"
+printf '%s\n' "$o_tr" | grep -q 'TRUST=ERROR' \
+  && [ -z "$(git -C "$TG5" status --porcelain -- .factory/trust.json)" ] \
+  && ok || bad "0.3.5 failed trust --accept must leave .factory/trust.json clean: $o_tr / $(git -C "$TG5" status --porcelain)"
+rm -f "$LOCK_BAD"
+touch "$TG5/.git/index.lock"
+o_tr2="$(cd "$TG5" && "$PYC" -I -B scripts/factory.py trust --accept 2>&1 || true)"
+rm -f "$TG5/.git/index.lock"
+printf '%s\n' "$o_tr2" | grep -q 'NOT committed:' \
+  && [ -z "$(git -C "$TG5" status --porcelain -- .factory/trust.json)" ] \
+  && ok || bad "0.3.5 trust --accept rollback on git commit failure must restore .factory/trust.json: $o_tr2 / $(git -C "$TG5" status --porcelain)"
+
+# doctor + gate.sh --check when box is configured and TRUST=CHANGED -> WARN / blocked by trust (not FAIL missing tools)
+printf '{"harness":"agy","box":"node","box_mode":"strict"}\n' > "$TG5/.factory.json"
+o_chk="$(cd "$TG5" && bash scripts/gate.sh --check 2>&1 || true)"
+printf '%s\n' "$o_chk" | grep -q 'GATE=CHECK blocked by trust' && ok || bad "0.3.5 gate.sh --check should report blocked by trust: $o_chk"
+o_doc="$(cd "$TG5" && "$PYC" -I -B scripts/factory.py doctor 2>&1 || true)"
+printf '%s\n' "$o_doc" | grep -q 'WARN gate tools: waiting on `python scripts/factory.py trust --accept`' \
+  && ! printf '%s\n' "$o_doc" | grep -q 'FAIL gate tools' \
+  && ok || bad "0.3.5 doctor should emit WARN (not FAIL) for gate tools when blocked by trust: $o_doc"
+
+# telemetry legacy untagged cmd=="run" stays "run" in by step
+cat > "$TG5/.tasks/telemetry.jsonl" <<'EOF'
+{"ts":"2026-12-20T10:00:00Z","ev":"box","cmd":"run","rc":0,"secs":60,"wait_s":0,"sync_out":0}
+{"ts":"2026-12-28T10:00:00Z","ev":"box","cmd":"run","step":"manual","rc":0,"secs":30,"wait_s":0,"sync_out":0}
+EOF
+o_tel="$(cd "$TG5" && "$PYC" -I -B scripts/factory.py telemetry 2>&1)"
+printf '%s\n' "$o_tel" | grep -q 'by step: run=1.0m (1), manual=0.5m (1)' \
+  && ok || bad "0.3.5 telemetry should bucket legacy untagged cmd=run as run: $o_tel"
+rm -rf "$TG5"
 cd "$T"; rm -rf "$TA"
 
 echo "selftest: $pass passed, $failn failed"

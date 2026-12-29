@@ -2,7 +2,7 @@
 
 This repository uses the **mandos** build kit. Core guarantees live in `scripts/gate.sh`, `.githooks/` (`pre-commit`,
 `pre-merge-commit`, `commit-msg`), `scripts/box.sh`, `scripts/web.sh`, `scripts/device.sh`, `scripts/factory.py`, and CI
-(`.github/workflows/factory-gate.yml`) — they hold in every harness (Claude Code, Google Antigravity `agy` CLI / IDE / App, Codex, Gemini CLI, Cursor, or terminal).
+(`.github/workflows/factory-gate.yml`) — they hold in every harness (Claude Code, Google Antigravity `agy` CLI / IDE / App, Codex, OpenCode, Gemini CLI, Cursor, or terminal).
 
 - **Roles & protocol:** Read `.factory/leader.md` (plus any repo-specific rules in `CLAUDE.md` when present) when coordinating a feature (spec -> intake -> task build -> review -> ship).
   Role briefs (builder, reviewer, security-reviewer, ui-reviewer, web-tester, device-tester, advisor, researcher, challenger)
@@ -28,6 +28,9 @@ This repository uses the **mandos** build kit. Core guarantees live in `scripts/
   - Rendered UI & E2E proof: `bash scripts/web.sh check|shot|audit` (localhost only), `bash scripts/device.sh`, `python scripts/factory.py verify <feature>`, `second-opinion <name>`
   - Protected commits & approvals: `python scripts/factory.py commit-protected "<msg>" [--from .tasks/staged] --files <files>`, `trust [--accept]`, `denials [--clear]`, `telemetry [--since base | --clear]`
   - Cross-harness session logging: `python scripts/factory.py log-session --role <role> --in <n> --out <n> [--task <ID>] [--model <m>] [--wall <sec>]` (feeds `factory.py report` and `cost-trend`)
+- **Subagent isolation & sandboxed execution:**
+  - Hook-enabled harnesses (`claude`, `agy` with `.agents/hooks.json`, `opencode`, `gemini`, `cursor`) isolate subagents automatically (skipping leader `SessionStart` state/backlog injection, enforcing `PreToolUse` scope + read-only reviewer protection, capping review rounds on spawn, and verifying handback evidence). When spawning CLI sub-processes (`codex`, `opencode`, `gemini`, `generic`), set `FACTORY_AGENT_ROLE=<implementer|reviewer|security-reviewer|ui-reviewer|web-tester|device-tester|researcher|challenger|advisor>` (and optional `FACTORY_AGENT_ID`) for the same guard isolation.
+  - In sandboxed harnesses (`agy`, Codex `workspace-write`, Gemini CLI), run commands that touch Docker, `.git/`, `~/.factory/`, or external folders (`gate.sh`, `box.sh`, `web.sh`, `device.sh`, `trust --accept`, `commit-protected`, `upgrade <external-dir>`, `git commit`) outside the sandbox / with host permissions; read-only workspace checks (`factory.py status | ready | next | lint | map | architecture | telemetry | trust`) work directly inside the sandbox.
 - **Universal rules (every agent & session):**
   - Keep code, comments, and test names free of kit metadata (no task IDs, spec paths, `.tasks/`, or agent names).
   - Edit only files listed under the task's `Owns:` (`gate.sh` enforces `class=owns` on counted tasks; `docs/feature-map.md` on screen tasks and `docs/guardrails.md` in fix rounds are always editable).

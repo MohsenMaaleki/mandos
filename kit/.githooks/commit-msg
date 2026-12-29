@@ -8,14 +8,14 @@
 set -uo pipefail
 MSG_FILE="${1:?usage: commit-msg <message file>}"
 BODY="$(grep -v '^#' "$MSG_FILE" || true)"
-PAT='^[[:space:]]*(co-authored-by|claude-session|generated-by):|^[[:space:]]*signed-off-by:[[:space:]]*(claude|codex|gemini|cursor|antigravity|agy)([^[:alnum:]]|$)|generated with \[?(claude|codex|openai|gemini|cursor|copilot|antigravity)|noreply@(anthropic|openai|cursor)\.com|antigravity\.google|([0-9]+\+)?(claude|codex|gemini|cursor|antigravity)(-code|-bot|\[bot\])?@users\.noreply\.github\.com|claude\.ai/code/'
+PAT='^[[:space:]]*(co-authored-by|claude-session|generated-by):|^[[:space:]]*signed-off-by:[[:space:]]*(claude|codex|opencode|gemini|cursor|antigravity|agy)([^[:alnum:]]|$)|generated with \[?(claude|codex|opencode|openai|gemini|cursor|copilot|antigravity)|noreply@(anthropic|openai|cursor)\.com|antigravity\.google|([0-9]+\+)?(claude|codex|opencode|gemini|cursor|antigravity)(-code|-bot|\[bot\])?@users\.noreply\.github\.com|claude\.ai/code/'
 if grep -qiE "$PAT" <<< "$BODY"; then
   echo "commit-msg: attribution trailer or session link found; remove it:"
   grep -niE "$PAT" <<< "$BODY"
   exit 1
 fi
 # the same scan as scripts/gate.sh (and the CI workflow): flags, excluded paths and pattern
-SUPP="$(git diff --cached -U0 --text --no-ext-diff --no-textconv -- . ':(exclude)*.md' ':(exclude).githooks' ':(exclude).husky' ':(exclude).claude' ':(exclude).agents' ':(exclude).agent' ':(exclude).gemini' ':(exclude)scripts/gate.sh' ':(exclude)scripts/gate.cmd' ':(exclude)scripts/gate.full.cmd' ':(exclude)scripts/gate.deps.cmd' ':(exclude)scripts/box.sh' ':(exclude).github' ':(exclude)docs' 2>/dev/null | grep -E '^\+' | grep -Ev '^\+\+\+' | grep -iE '(#|//|/\*|<!--|--)[[:space:]]*(nosem\b|nosemgrep|nosec\b|noqa:[[:space:]]*[SB][0-9]|ruff:[[:space:]]*noqa|gitleaks:allow|semgrep-ignore|bandit:[[:space:]]*skip|eslint-disable([[:space:]]*\*/|[[:space:]]*$|.*(security|no-eval|no-implied-eval|no-new-func))|pragma[[:space:]]+warning[[:space:]]+disable[[:space:]]+(SCS|CA[35])|@SuppressWarnings\("security)' | head -3)"
+SUPP="$(git diff --cached -U0 --text --no-ext-diff --no-textconv -- . ':(exclude)*.md' ':(exclude).githooks' ':(exclude).husky' ':(exclude).claude' ':(exclude).agents' ':(exclude).agent' ':(exclude).gemini' ':(exclude).cursor' ':(exclude).opencode' ':(exclude).codex' ':(exclude)scripts/gate.sh' ':(exclude)scripts/gate.cmd' ':(exclude)scripts/gate.full.cmd' ':(exclude)scripts/gate.deps.cmd' ':(exclude)scripts/box.sh' ':(exclude).github' ':(exclude)docs' 2>/dev/null | grep -E '^\+' | grep -Ev '^\+\+\+' | grep -iE '(#|//|/\*|<!--|--)[[:space:]]*(nosem\b|nosemgrep|nosec\b|noqa:[[:space:]]*[SB][0-9]|ruff:[[:space:]]*noqa|gitleaks:allow|semgrep-ignore|bandit:[[:space:]]*skip|eslint-disable([[:space:]]*\*/|[[:space:]]*$|.*(security|no-eval|no-implied-eval|no-new-func))|pragma[[:space:]]+warning[[:space:]]+disable[[:space:]]+(SCS|CA[35])|@SuppressWarnings\("security)' | head -3)"
 if [ -n "$SUPP" ] && ! grep -qi 'suppression:' <<< "$BODY"; then
   echo "$SUPP"
   echo "commit-msg: this commit adds a scanner suppression. Only the leader adds one, after triage, and the"

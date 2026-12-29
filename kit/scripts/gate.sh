@@ -171,6 +171,7 @@ run_models() {  # model checks for the invariants this run answers for: output a
 }
 acceptance_tests() {  # test names from the task file's "Acceptance -> check" block (the target after the last ->); device/reality targets are skipped
   awk '
+    /^#+[[:space:]]+/ { on = ($0 ~ /^#+[[:space:]]+Acceptance([[:space:]:>-]|$)/); next }
     /^[A-Za-z][A-Za-z0-9 \/()>-]*:/ { on = ($0 ~ /^Acceptance/); sub(/^[^:]*:[[:space:]]*/, ""); if (!on || $0 !~ /^-/) next }
     on && /^[[:space:]]*-/ {
       line = $0; sub(/^[[:space:]]*-[[:space:]]*/, "", line)
@@ -228,6 +229,8 @@ if [ "$MODE" = check ]; then
         bash scripts/box.sh check $boxheads 2>&1 | tee "$tmpb"
         brc=${PIPESTATUS[0]}
       fi
+      trust_blocked=0
+      grep -qE 'TRUST=(CHANGED|UNVETTED)|are not approved on this machine' "$tmpb" && trust_blocked=1
       if [ "$brc" -eq 124 ]; then echo "BOX=TIMEOUT gate --check timed out after ${CHECK_TMO}s (waiting on box.sh check)"; missing=1; fi
       grep -qE '^(MISSING|BOX=(ERROR|TIMEOUT))' "$tmpb" && missing=1
       # any other way box.sh check can end badly (killed for memory, a permission error, a crash before its last line) is not "ok" either
@@ -240,6 +243,7 @@ if [ "$MODE" = check ]; then
   hp="$(git config core.hooksPath 2>/dev/null)"
   [ "$hp" = ".githooks" ] || { [ -n "$hp" ] && [ -d "$hp" ] && [ "$(cd "$hp" && pwd -P)" = "$(cd .githooks 2>/dev/null && pwd -P)" ]; } || [ -d .husky ] || echo "WARN    core.hooksPath is not .githooks (ok if husky forwards to .githooks/)"
   [ $missing -eq 0 ] && { echo "GATE=CHECK ok${RAW_BOX:+ box=$RAW_BOX}${BOX_MODE:+ box_mode=$BOX_MODE}"; exit 0; }
+  if [ "${trust_blocked:-0}" = 1 ]; then echo "GATE=CHECK blocked by trust (run \`python scripts/factory.py trust --accept\` first)"; exit 3; fi
   echo "GATE=CHECK missing tools (see MISSING lines)"; exit 3
 fi
 
@@ -326,8 +330,14 @@ if [ "$MODE" = full ] && [ -f .factory/findings.md ]; then
   [ "${OPEN:-0}" -eq 0 ] || fail "GATE=ERROR mode=full task=$ID rc=3 class=findings open=$OPEN file=.factory/findings.md"
 fi
 
-# Attempt budget (task ids like T03 or dates-03 only; --full, precommit and init runs are not counted).
-COUNTED=0; [ "$MODE" = task ] && [[ "$ID" =~ ^(T[0-9]{2,}|[A-Za-z][A-Za-z0-9]*-[0-9]+)$ ]] && COUNTED=1   # task ids: T03, dates-03, LA-1
+# Attempt budget & task contract checks (any task ID like T03 / dates-03 / FIX-01, OR any non-reserved ID with .tasks/<ID>.md; --full, precommit, init and adhoc are not counted).
+COUNTED=0
+if [ "$MODE" = task ]; then
+  case "$ID" in
+    adhoc|precommit|premerge|init) [ -f ".tasks/$ID.md" ] && COUNTED=1 ;;
+    *) if [[ "$ID" =~ ^(T[0-9]{2,}[A-Za-z0-9]*|[A-Za-z][A-Za-z0-9]*-[0-9]+[A-Za-z0-9]*)$ ]] || [ -f ".tasks/$ID.md" ]; then COUNTED=1; fi ;;
+  esac
+fi
 if [ $COUNTED -eq 1 ]; then
   MAX="$(cfg gate_attempts)"; case "$MAX" in ''|*[!0-9]*) MAX=3;; esac
   USED="$(head -1 "$ATTEMPTS" 2>/dev/null | tr -d '\r')"; case "$USED" in ''|*[!0-9]*) USED=0;; esac
@@ -335,7 +345,7 @@ if [ $COUNTED -eq 1 ]; then
 fi
 
 # Leader-owned files must not differ from HEAD (an agent "fixing" the gate to go green).
-PROTECTED=".githooks .husky .factory .impeccable .factory.local.json scripts/gate.sh scripts/gate.cmd scripts/gate.full.cmd scripts/gate.deps.cmd scripts/gate.model.cmd scripts/verify.cmd scripts/box.sh scripts/box scripts/factory.py scripts/hook.sh scripts/adb.sh scripts/device.sh scripts/web.sh scripts/launch-leader.sh .gitignore .gitattributes :(glob)**/.gitattributes .claude .agents .agent .gemini .mcp.json .github .factory.json .semgrepignore .gitleaksignore .gitleaks.toml semgrep.yml .semgrep.yml .semgrep.yaml .semgrep .pre-commit-config.yaml osv-scanner.toml CLAUDE.md CLAUDE.local.md AGENTS.md GEMINI.md .cursorrules REVIEW.md :(glob)**/CLAUDE.md :(glob)**/CLAUDE.local.md :(glob)**/AGENTS.md :(glob)**/GEMINI.md :(glob)**/.cursorrules :(glob)**/.factory.json .vscode/settings.json .vscode/tasks.json scripts/selftest.sh"
+PROTECTED=".githooks .husky .factory .impeccable .factory.local.json scripts/gate.sh scripts/gate.cmd scripts/gate.full.cmd scripts/gate.deps.cmd scripts/gate.model.cmd scripts/verify.cmd scripts/box.sh scripts/box scripts/factory.py scripts/hook.sh scripts/adb.sh scripts/device.sh scripts/web.sh scripts/launch-leader.sh .gitignore .gitattributes :(glob)**/.gitattributes .claude .agents .agent .gemini .cursor .opencode .codex .mcp.json .github .factory.json .semgrepignore .gitleaksignore .gitleaks.toml semgrep.yml .semgrep.yml .semgrep.yaml .semgrep .pre-commit-config.yaml osv-scanner.toml CLAUDE.md CLAUDE.local.md AGENTS.md GEMINI.md .cursorrules REVIEW.md :(glob)**/CLAUDE.md :(glob)**/CLAUDE.local.md :(glob)**/AGENTS.md :(glob)**/GEMINI.md :(glob)**/.cursorrules :(glob)**/.factory.json .vscode/settings.json .vscode/tasks.json scripts/selftest.sh"
 # (docs/specs/ is the leader's too, but the leader edits specs all the time: the guard refuses an agent's write there, and the
 # gate doesn't make every spec edit a protected commit.)
 if [ "${FACTORY_UNLOCK:-0}" != "1" ]; then
@@ -377,7 +387,7 @@ fi
 
 # Scanner suppressions in the staged diff need the leader's explicit triage.
 if [ "${GATE_ALLOW_SUPPRESSION:-0}" != "1" ]; then
-  SUPP="$(git diff --cached -U0 --text --no-ext-diff --no-textconv -- . ':(exclude)*.md' ':(exclude).githooks' ':(exclude).husky' ':(exclude).claude' ':(exclude).agents' ':(exclude).agent' ':(exclude).gemini' ':(exclude)scripts/gate.sh' ':(exclude)scripts/gate.cmd' ':(exclude)scripts/gate.full.cmd' ':(exclude)scripts/gate.deps.cmd' ':(exclude)scripts/box.sh' ':(exclude).github' ':(exclude)docs' 2>/dev/null | grep -E '^\+' | grep -Ev '^\+\+\+' | grep -iE '(#|//|/\*|<!--|--)[[:space:]]*(nosem\b|nosemgrep|nosec\b|noqa:[[:space:]]*[SB][0-9]|ruff:[[:space:]]*noqa|gitleaks:allow|semgrep-ignore|bandit:[[:space:]]*skip|eslint-disable([[:space:]]*\*/|[[:space:]]*$|.*(security|no-eval|no-implied-eval|no-new-func))|pragma[[:space:]]+warning[[:space:]]+disable[[:space:]]+(SCS|CA[35])|@SuppressWarnings\("security)' | head -5)"
+  SUPP="$(git diff --cached -U0 --text --no-ext-diff --no-textconv -- . ':(exclude)*.md' ':(exclude).githooks' ':(exclude).husky' ':(exclude).claude' ':(exclude).agents' ':(exclude).agent' ':(exclude).gemini' ':(exclude).cursor' ':(exclude).opencode' ':(exclude).codex' ':(exclude)scripts/gate.sh' ':(exclude)scripts/gate.cmd' ':(exclude)scripts/gate.full.cmd' ':(exclude)scripts/gate.deps.cmd' ':(exclude)scripts/box.sh' ':(exclude).github' ':(exclude)docs' 2>/dev/null | grep -E '^\+' | grep -Ev '^\+\+\+' | grep -iE '(#|//|/\*|<!--|--)[[:space:]]*(nosem\b|nosemgrep|nosec\b|noqa:[[:space:]]*[SB][0-9]|ruff:[[:space:]]*noqa|gitleaks:allow|semgrep-ignore|bandit:[[:space:]]*skip|eslint-disable([[:space:]]*\*/|[[:space:]]*$|.*(security|no-eval|no-implied-eval|no-new-func))|pragma[[:space:]]+warning[[:space:]]+disable[[:space:]]+(SCS|CA[35])|@SuppressWarnings\("security)' | head -5)"
   [ -z "$SUPP" ] || { echo "$SUPP"; fail "GATE=ERROR mode=$MODE task=$ID rc=3 class=suppression log=$LOG"; }
 fi
 
@@ -388,7 +398,7 @@ if [ "$(cfg escape_check)" != false ]; then
   ESC="$(git diff --cached --src-prefix=a/ --dst-prefix=b/ -U0 --text --no-ext-diff --no-textconv -- . ':(exclude)*.md' ':(exclude)*.json' ':(exclude)*.y*ml' ':(exclude)*.lock' ':(exclude)*.d.ts' \
       ':(exclude)*.test.*' ':(exclude)*.spec.*' ':(exclude)*_test.*' ':(exclude)*__tests__*' ':(exclude)*__mocks__*' ':(exclude)test/*' ':(exclude)tests/*' \
       ':(exclude)*/test/*' ':(exclude)*/tests/*' ':(exclude)e2e/*' ':(exclude)*/e2e/*' ':(exclude).githooks' ':(exclude).husky' ':(exclude).claude' \
-      ':(exclude).agents' ':(exclude).agent' ':(exclude).gemini' \
+      ':(exclude).agents' ':(exclude).agent' ':(exclude).gemini' ':(exclude).cursor' ':(exclude).opencode' ':(exclude).codex' \
       ':(exclude).github' ':(exclude).factory' ':(exclude)scripts/gate.sh' ':(exclude)scripts/selftest.sh' ':(exclude)scripts/factory.py' ':(exclude)docs' \
       ':(exclude)*_generated*' ':(exclude)*.generated.*' ':(exclude)*/generated/*' 2>/dev/null \
     | awk '/^\+\+\+ /{f=substr($0,7); next} /^\+/{print f ": " substr($0,2)}' \
@@ -526,8 +536,9 @@ if [ "$MODE" = red ]; then
 fi
 
 # Acceptance proof: every test the task file names under "Acceptance -> check" must appear in the log as run (not skipped).
-CLASS=code; ACC_MISSING=""; ACC_N=0
+CLASS=code; ACC_MISSING=""; ACC_N=""
 if [ $rc -eq 0 ] && [ $COUNTED -eq 1 ] && [ -f ".tasks/$ID.md" ] && [ "$(cfg acceptance_check)" != false ]; then
+  ACC_N=0
   while IFS= read -r t; do
     [ -n "$t" ] || continue
     ACC_N=$(( ACC_N + 1 ))
