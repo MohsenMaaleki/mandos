@@ -1,0 +1,20 @@
+[build-system]
+requires = []
+build-backend = "_build_backend"
+backend-path = ["."]
+
+[project]
+name = "mandos"
+version = "0.3.6"
+description = "Deterministic gate and multi-agent SDLC kit for Claude Code, Antigravity (agy), Gemini CLI, Codex, OpenCode, and Cursor."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.9"
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/MohsenMaaleki/mandos"
+Repository = "https://github.com/MohsenMaaleki/mandos"
+
+[project.scripts]
+mandos = "mandos_cli:main"

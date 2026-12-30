@@ -5557,6 +5557,309 @@ def upgrade(root, src, apply=False, core_only=False, gate_only=False, tier=None)
     return "\n".join(lines), 0
 
 
+def _resolve_kit_source(target_root, src_arg=None, ref=None, repo_url=None):
+    """Locate a Mandos `kit/` folder: explicit path (`<mandos>` or `<mandos>/kit`), `MANDOS_KIT_DIR`, this script's own
+    external kit bundle (`mandos` CLI package), or a shallow temporary `git clone` from GitHub.
+    Returns `(kit_path, temp_dir_to_cleanup, error_message)`."""
+    import shutil
+    if src_arg:
+        p = Path(src_arg).resolve()
+        if not (p / MANIFEST).is_file() and (p / "kit" / MANIFEST).is_file():
+            p = p / "kit"
+        return p, None, None
+    env_kit = (os.environ.get("MANDOS_KIT_DIR") or "").strip()
+    if env_kit:
+        p = Path(env_kit).resolve()
+        if not (p / MANIFEST).is_file() and (p / "kit" / MANIFEST).is_file():
+            p = p / "kit"
+        return p, None, None
+    self_kit = Path(__file__).resolve().parent.parent
+    try:
+        same_repo = target_root is not None and self_kit.resolve() == Path(target_root).resolve()
+    except OSError:
+        same_repo = False
+    if not same_repo and (self_kit / MANIFEST).is_file():
+        return self_kit, None, None
+    cfg_url = str(factory_cfg(target_root).get("kit_repo") or "").strip() if target_root else ""
+    url = (repo_url or os.environ.get("MANDOS_REPO_URL") or cfg_url or "https://github.com/MohsenMaaleki/mandos.git").strip()
+    td = tempfile.mkdtemp(prefix="mandos-kit-")
+    clone_cmd = ["git", "clone", "--depth", "1", "--quiet"]
+    if ref:
+        clone_cmd += ["--branch", ref]
+    clone_cmd += [url, td]
+    rc, out = run(clone_cmd, timeout=90)
+    if rc != 0:
+        shutil.rmtree(td, ignore_errors=True)
+        detail = (out or "").strip().splitlines()[-1] if (out or "").strip() else "git clone failed"
+        return None, None, (f"could not fetch {url} ({detail}; if offline or inside a sandbox, re-run outside the sandbox "
+                            "or pass a local path: `python scripts/factory.py upgrade <path-to-mandos> --apply`)")
+    kp = Path(td) / "kit" if (Path(td) / "kit" / MANIFEST).is_file() else Path(td)
+    if not (kp / MANIFEST).is_file():
+        shutil.rmtree(td, ignore_errors=True)
+        return None, None, f"fetched {url}, but kit/.factory/kit.json was not found"
+    return kp, td, None
+
+
+def _detect_stack(repo_root):
+    """Auto-detect project stack, Docker box template, and sensible initial `gate*.cmd` lines for `init_cmd`."""
+    pkg = load_json(repo_root / "package.json")
+    app_js = load_json(repo_root / "app.json")
+    has_py = (repo_root / "pyproject.toml").is_file() or (repo_root / "requirements.txt").is_file()
+    gl = "gitleaks protect --staged --redact --no-banner"
+    if isinstance(pkg, dict):
+        deps = {}
+        for k in ("dependencies", "devDependencies"):
+            if isinstance(pkg.get(k), dict):
+                deps.update(pkg[k])
+        expo_cfg = app_js.get("expo") if isinstance(app_js, dict) and isinstance(app_js.get("expo"), dict) else {}
+        is_expo = "expo" in deps or bool(expo_cfg)
+        android_pkg = str((expo_cfg.get("android") or {}).get("package") or "").strip() if isinstance(expo_cfg.get("android"), dict) else ""
+        pm = "pnpm" if (repo_root / "pnpm-lock.yaml").is_file() else ("yarn" if (repo_root / "yarn.lock").is_file() else "npm")
+        run_s = "pnpm" if pm == "pnpm" else ("yarn" if pm == "yarn" else "npm run")
+        scripts = pkg.get("scripts") if isinstance(pkg.get("scripts"), dict) else {}
+        steps = [gl]
+        for sname in ("format:check", "lint", "typecheck"):
+            if sname in scripts:
+                steps.append(f"{run_s} {sname}")
+        if "typecheck" not in scripts and ((repo_root / "tsconfig.json").is_file() or "typescript" in deps):
+            steps.append("pnpm exec tsc --noEmit" if pm == "pnpm" else "npx tsc --noEmit")
+        if "test" in scripts:
+            ts_val = str(scripts.get("test") or "")
+            if "jest" in ts_val:
+                steps.append(f"{pm} test -- --watchAll=false --verbose --maxWorkers=4")
+            elif "vitest" in ts_val:
+                steps.append(f"{pm} test -- --run --reporter=verbose")
+            else:
+                steps.append(f"{pm} test")
+        audit = ("pnpm audit --prod --audit-level=high" if pm == "pnpm"
+                 else "yarn npm audit --environment production --severity high" if pm == "yarn"
+                 else "npm audit --omit=dev --audit-level=high")
+        full = 'semgrep scan --config p/default --config p/react --error --metrics=off --baseline-commit "$GATE_BASE" .'
+        if is_expo:
+            full += " && npx expo export --platform android --output-dir .tasks/expo-export"
+        return {"stack": "expo" if is_expo else "node", "box": "node", "android_package": android_pkg,
+                "gate_cmd": " && ".join(steps), "deps_cmd": audit, "full_cmd": full}
+    if has_py:
+        py_txt = read(repo_root / "pyproject.toml") if (repo_root / "pyproject.toml").is_file() else ""
+        req_txt = "\n".join(read(p) for p in repo_root.glob("requirements*.txt") if p.is_file())
+        both = (py_txt + "\n" + req_txt).lower()
+        steps = [gl]
+        if "ruff" in both or (repo_root / "ruff.toml").is_file():
+            steps.append("ruff check .")
+        if "mypy" in both or (repo_root / "mypy.ini").is_file():
+            steps.append("mypy .")
+        steps.append("pytest -v")
+        audit = "pip-audit -r requirements.txt --strict" if (repo_root / "requirements.txt").is_file() else "pip-audit --strict"
+        full = 'semgrep scan --config p/default --config p/python --error --metrics=off --baseline-commit "$GATE_BASE" . && pytest -v'
+        return {"stack": "python", "box": "python", "android_package": "",
+                "gate_cmd": " && ".join(steps), "deps_cmd": audit, "full_cmd": full}
+    if (repo_root / "Cargo.toml").is_file():
+        return {"stack": "rust", "box": None, "android_package": "",
+                "gate_cmd": f"{gl} && cargo clippy --all-targets -- -D warnings && cargo test",
+                "deps_cmd": "cargo audit",
+                "full_cmd": 'semgrep scan --config p/default --error --metrics=off --baseline-commit "$GATE_BASE" . && cargo test'}
+    if (repo_root / "go.mod").is_file():
+        return {"stack": "go", "box": None, "android_package": "",
+                "gate_cmd": f"{gl} && go vet ./... && go test -v ./...",
+                "deps_cmd": "govulncheck ./...",
+                "full_cmd": 'semgrep scan --config p/default --error --metrics=off --baseline-commit "$GATE_BASE" . && go test -v ./...'}
+    return {"stack": "generic", "box": None, "android_package": "",
+            "gate_cmd": gl, "deps_cmd": "",
+            "full_cmd": 'semgrep scan --config p/default --error --metrics=off --baseline-commit "$GATE_BASE" .'}
+
+
+def _replace_cmd_line(cmd_path, new_line):
+    """Replace the active command line at the bottom of a freshly copied `scripts/gate*.cmd` while keeping its comment header."""
+    if not cmd_path.is_file():
+        write_lf(cmd_path, (new_line or "# add your check command here") + "\n")
+        return
+    comments = [l for l in read(cmd_path).splitlines() if l.lstrip().startswith("#")]
+    body = comments + ([new_line] if new_line else ["# (no command configured yet)"])
+    write_lf(cmd_path, "\n".join(body) + "\n")
+
+
+def upgrade_cmd(root, argv):
+    """CLI wrapper for `upgrade`: accepts an explicit `<kit-path>` OR auto-resolves via `MANDOS_KIT_DIR` / bundled CLI / GitHub."""
+    import shutil
+    val_opts = {"--harness", "--tier", "--ref", "--repo"}
+    src_arg = next((a for i, a in enumerate(argv[1:], 1) if not a.startswith("--") and argv[i - 1] not in val_opts), None)
+    uh = opt(argv, "--harness")
+    if uh:
+        uh = HARNESS_ALIASES.get(uh.strip().lower(), uh.strip().lower())
+    tier_opt = opt(argv, "--tier")
+    gate_only = "--gate-only" in argv
+    core_only = "--core-only" in argv or (bool(uh) and uh != "claude" and not gate_only and not tier_opt)
+    kit_src, td, err = _resolve_kit_source(root, src_arg, ref=opt(argv, "--ref"), repo_url=opt(argv, "--repo"))
+    if err:
+        return f"UPGRADE=ERROR {err}", 3
+    try:
+        return upgrade(root, kit_src, "--apply" in argv, core_only=core_only, gate_only=gate_only, tier=tier_opt)
+    finally:
+        if td:
+            shutil.rmtree(td, ignore_errors=True)
+
+
+def init_cmd(cwd, argv):
+    """One-command setup (`mandos init` / `factory.py init`) for any git repo and any harness (`claude`, `agy`, `gemini`,
+    `codex`, `opencode`, `cursor`, `generic`, or `all`). Auto-detects stack & agent, writes `.factory.json`, copies kit
+    files, wires `.githooks`, syncs `CLAUDE.md` / `AGENTS.md` / `GEMINI.md` / `.agents/skills/` / hooks, and prints the
+    human trust sign-off command."""
+    import shutil
+    rc_g, top = git(cwd, "rev-parse", "--show-toplevel")
+    if rc_g != 0 or not top.strip():
+        return "INIT=ERROR not inside a git repository (run `git init` first)", 3
+    repo_root = Path(top.strip()).resolve()
+    val_opts = {"--harness", "--tier", "--box-mode", "--preset", "--ref", "--repo"}
+    src_arg = next((a for i, a in enumerate(argv[1:], 1) if not a.startswith("--") and argv[i - 1] not in val_opts), None)
+    raw_h = (opt(argv, "--harness") or "auto").strip().lower()
+    if raw_h not in ("auto", "all"):
+        raw_h = HARNESS_ALIASES.get(raw_h, raw_h)
+        if raw_h not in HARNESSES:
+            return f"INIT=ERROR unknown --harness '{raw_h}' (choose auto, all, {', '.join(HARNESSES)})", 2
+    tier_raw = opt(argv, "--tier")
+    tier_opt = None
+    if tier_raw is not None:
+        tier_opt = normalize_tier(tier_raw)
+        if not tier_opt:
+            return f"INIT=ERROR unknown --tier '{tier_raw}' (choose gate, core, or full)", 2
+    bm_opt = opt(argv, "--box-mode")
+    if bm_opt is not None:
+        bm_opt = bm_opt.strip().lower()
+        if bm_opt not in BOX_MODES:
+            return f"INIT=ERROR unknown --box-mode '{bm_opt}' (choose ship, strict, or off)", 2
+    preset = (opt(argv, "--preset") or "balanced").strip().lower()
+    if preset not in ROLE_TIERS:
+        return f"INIT=ERROR unknown --preset '{preset}' (choose balanced, quality, or economy)", 2
+
+    kit_src, td, err = _resolve_kit_source(repo_root, src_arg, ref=opt(argv, "--ref"), repo_url=opt(argv, "--repo"))
+    if err:
+        return f"INIT=ERROR {err}", 3
+    try:
+        st = _detect_stack(repo_root)
+        gate_only = "--gate-only" in argv or tier_opt == "gate"
+        core_flag = "--core-only" in argv or tier_opt == "core"
+        has_claude_repo = (repo_root / ".claude").is_dir() or (repo_root / "CLAUDE.md").is_file()
+        other_detected = next((
+            x for x, cond in (
+                ("agy", (repo_root / ".agents").is_dir() or bool(shutil.which("agy"))),
+                ("gemini", (repo_root / ".gemini").is_dir() or (repo_root / "GEMINI.md").is_file() or bool(shutil.which("gemini"))),
+                ("codex", (repo_root / ".codex").is_dir() or bool(shutil.which("codex"))),
+                ("opencode", (repo_root / ".opencode").is_dir() or bool(shutil.which("opencode"))),
+                ("cursor", (repo_root / ".cursor").is_dir() or (repo_root / ".cursorrules").is_file()),
+            ) if cond
+        ), None)
+        if raw_h == "all":
+            primary, also_adapter = "claude", "agy"
+            eff_tier = tier_opt or ("gate" if gate_only else "core" if core_flag else "full")
+            want_hooks, want_gemini_md = True, True
+        elif raw_h == "auto":
+            if has_claude_repo or bool(shutil.which("claude")):
+                primary, also_adapter = "claude", other_detected
+                eff_tier = tier_opt or ("gate" if gate_only else "core" if core_flag else "full")
+            else:
+                primary = other_detected or "generic"
+                also_adapter = primary
+                eff_tier = tier_opt or ("gate" if gate_only else "core")
+            want_hooks = (also_adapter == "agy") or ("--hooks" in argv)
+            want_gemini_md = (also_adapter == "gemini" or primary == "gemini")
+        else:
+            primary = raw_h
+            if primary == "claude":
+                also_adapter = "agy" if (repo_root / ".agents").is_dir() else None
+                eff_tier = tier_opt or ("gate" if gate_only else "core" if core_flag else "full")
+                want_hooks, want_gemini_md = ("--hooks" in argv), False
+            else:
+                also_adapter = primary
+                if has_claude_repo and not gate_only and not core_flag and not tier_opt:
+                    eff_tier = "full"
+                else:
+                    eff_tier = tier_opt or ("gate" if gate_only else "core")
+                want_hooks = (primary == "agy") or ("--hooks" in argv)
+                want_gemini_md = (primary == "gemini")
+
+        had_gate_cmd = (repo_root / "scripts" / "gate.cmd").is_file()
+        fjp = repo_root / ".factory.json"
+        cfg = load_json(fjp) if fjp.is_file() else {}
+        if not isinstance(cfg, dict):
+            return "INIT=ERROR existing .factory.json is not valid JSON", 2
+        bmode = bm_opt or str(cfg.get("box_mode") or ("ship" if st["box"] else "off")).strip().lower()
+        if primary != "claude" or "harness" in cfg:
+            cfg["harness"] = primary
+        if bmode != "off" and st["box"] and "box" not in cfg:
+            cfg["box"] = st["box"]
+        if bmode == "off" and not st["box"]:
+            cfg.pop("box", None)
+        cfg["box_mode"] = bmode
+        cfg.setdefault("models_preset", preset)
+        if opt(argv, "--preset"):
+            cfg["models_preset"] = preset
+        cfg.setdefault("gate_attempts", 3)
+        if st["android_package"] and "android_package" not in cfg:
+            cfg["android_package"] = st["android_package"]
+        write_lf(fjp, json.dumps(cfg, indent=2) + "\n")
+
+        up_msg, up_rc = upgrade(repo_root, kit_src, apply=True, tier=eff_tier)
+        if up_rc != 0:
+            return up_msg, up_rc
+
+        if not had_gate_cmd:
+            _replace_cmd_line(repo_root / "scripts" / "gate.cmd", st["gate_cmd"])
+            _replace_cmd_line(repo_root / "scripts" / "gate.deps.cmd", st["deps_cmd"])
+            _replace_cmd_line(repo_root / "scripts" / "gate.full.cmd", st["full_cmd"])
+
+        wrote_docs = []
+        if eff_tier == "full":
+            cf_tpl = repo_root / "CLAUDE.factory.md"
+            cm_dest = repo_root / "CLAUDE.md"
+            if cf_tpl.is_file():
+                cf_txt = read(cf_tpl).strip()
+                cur_cm = read(cm_dest) if cm_dest.is_file() else ""
+                if cf_txt and cf_txt not in cur_cm.replace("\r\n", "\n"):
+                    sep = "\n\n" if cur_cm.strip() else ""
+                    write_lf(cm_dest, cur_cm.replace("\r\n", "\n").rstrip("\n") + sep + cf_txt + "\n")
+                    wrote_docs.append("CLAUDE.md")
+            sf_tpl = load_json(repo_root / ".claude" / "settings.factory.json")
+            sp_dest = repo_root / ".claude" / "settings.json"
+            if isinstance(sf_tpl, dict):
+                tpl_clean = {k: v for k, v in sf_tpl.items() if k != "$comment"}
+                cur_sp = load_json(sp_dest) if sp_dest.is_file() else {}
+                merged_sp = merge_settings_dict(cur_sp if isinstance(cur_sp, dict) else {}, tpl_clean)
+                write_lf(sp_dest, json.dumps(merged_sp, indent=2) + "\n")
+                wrote_docs.append(".claude/settings.json")
+
+        if eff_tier != "gate" and also_adapter:
+            ad_msg, ad_rc = adapter_cmd(repo_root, also_adapter, write=True, hooks=want_hooks)
+            if ad_rc == 0:
+                wrote_docs.append("AGENTS.md + .agents/skills/" + (" + .agents/hooks.json" if want_hooks else ""))
+            if want_gemini_md:
+                gm_dest = repo_root / "GEMINI.md"
+                cur_gm = read(gm_dest) if gm_dest.is_file() else ""
+                if "AGENTS.md" not in cur_gm:
+                    prefix = "@AGENTS.md\n" + ("\n" if cur_gm.strip() else "")
+                    write_lf(gm_dest, prefix + cur_gm.replace("\r\n", "\n").lstrip("\n"))
+                    wrote_docs.append("GEMINI.md (@AGENTS.md)")
+
+        cur_hp = git(repo_root, "config", "--get", "core.hooksPath")[1].strip()
+        if not (repo_root / ".husky").is_dir() and not hooks_path_ok(repo_root, cur_hp):
+            git(repo_root, "config", "core.hooksPath", ".githooks")
+
+        ver = str((load_json(repo_root / MANIFEST) or {}).get("version") or "?")
+        notes = [
+            f"Mandos v{ver} initialized in {norm(repo_root)} (stack={st['stack']}, harness={primary}, tier={eff_tier}, box_mode={bmode})",
+            "  configured: .factory.json, .githooks" + (", " + ", ".join(wrote_docs) if wrote_docs else ""),
+            "  next steps:",
+            "    1. python scripts/factory.py trust            # review command & instruction files",
+            "    2. python scripts/factory.py trust --accept   # sign local approval",
+        ]
+        if bmode != "off" and cfg.get("box"):
+            notes.append("    3. bash scripts/box.sh build && bash scripts/box.sh install")
+        notes.append(f"INIT=OK version={ver} stack={st['stack']} harness={primary} tier={eff_tier} box_mode={bmode}")
+        return "\n".join(notes), 0
+    finally:
+        if td:
+            shutil.rmtree(td, ignore_errors=True)
+
+
 # ------------------------------------------------------------------ parallel builders: take a worktree's change
 
 def take(root, tid, wt):
@@ -9957,6 +10260,60 @@ def _tasks_disk_usage(root):
     return total, sorted(by_sub.items(), key=lambda kv: -kv[1])
 
 
+def _stale_box_volumes(idle_days):
+    """Return `[(vol_name, reason), ...]` for Mandos Docker volumes whose project folder is gone or idle >= `idle_days`.
+    Non-blocking: returns `[]` immediately if Docker daemon is not running."""
+    import datetime
+    if run(["docker", "version", "--format", "{{.Server.Version}}"], timeout=4)[0] != 0:
+        return []
+    rc, vout = run(["docker", "volume", "ls", "-q", "--filter", "label=factory.root"], timeout=6)
+    vols = [v.strip() for v in vout.splitlines() if v.strip()] if rc == 0 else []
+    if not vols:
+        return []
+    rc_i, iout = run(["docker", "volume", "inspect", *vols], timeout=8)
+    try:
+        infos = json.loads(iout) if rc_i == 0 else []
+    except Exception:
+        infos = []
+    used_map = {}
+    uf = lock_dir() / "box-used.tsv"
+    if uf.is_file():
+        for ln in read(uf).splitlines():
+            parts = ln.split("\t")
+            if len(parts) >= 2 and parts[1].strip().isdigit():
+                used_map[parts[0].strip()] = int(parts[1].strip())
+    now = int(time.time())
+    stale = []
+    for info in (infos if isinstance(infos, list) else []):
+        if not isinstance(info, dict):
+            continue
+        vn = str(info.get("Name") or "").strip()
+        labels = info.get("Labels") if isinstance(info.get("Labels"), dict) else {}
+        froot = str(labels.get("factory.root") or "").strip()
+        if not vn:
+            continue
+        why = ""
+        if froot and not Path(froot).is_dir():
+            why = "folder gone"
+        elif idle_days > 0:
+            ts = used_map.get(vn)
+            if ts is None:
+                ca = str(info.get("CreatedAt") or "").strip()
+                s = re.sub(r"(\.\d{6})\d+", r"\1", ca.replace("Z", "+00:00"))
+                s = re.sub(r" ([+-]\d{2})(\d{2})(?:\s+[A-Z]+)?$", r"\1:\2", s)
+                try:
+                    ts = int(datetime.datetime.fromisoformat(s).timestamp())
+                except Exception:
+                    ts = None
+            if ts is not None and (now - ts) // 86400 >= idle_days:
+                why = f"idle {(now - ts) // 86400}d"
+        if why:
+            rc_c, cout = run(["docker", "ps", "-a", "-q", "--filter", f"volume={vn}"], timeout=4)
+            if rc_c == 0 and not cout.strip():
+                stale.append((vn, why))
+    return stale
+
+
 def tidy(root, apply=False, days_override=None):
     """Clear what is settled, so the files a spec reads hold only what still counts. Removes: decision records superseded
     more than 90 days ago (moved to docs/decisions-archive.md), kit notes closed more than 30 days ago, architecture
@@ -10032,6 +10389,21 @@ def tidy(root, apply=False, days_override=None):
                             except OSError:
                                 pass
     warn_mb = days_cfg("tidy_tasks_warn_mb", 50)
+    raw_bgc = cfg.get("box_gc_days")
+    box_idle = 0 if raw_bgc == 0 else days_cfg("box_gc_days", 14)
+    stale_vols = _stale_box_volumes(box_idle)
+    if stale_vols:
+        removed += len(stale_vols)
+        vdesc = ", ".join(f"{v} ({w})" for v, w in stale_vols[:6]) + (" ..." if len(stale_vols) > 6 else "")
+        lines.append(f"REMOVE {len(stale_vols)} orphaned/idle Docker box volume(s): {vdesc}")
+        if apply:
+            bsh = root / "scripts" / "box.sh"
+            bexe = find_bash()
+            if bsh.is_file() and bexe:
+                run([bexe, "scripts/box.sh", "gc", "--idle-days", str(box_idle)], cwd=root, timeout=60)
+            else:
+                for vn, _ in stale_vols:
+                    run(["docker", "volume", "rm", vn], timeout=20)
     tot_b, by_sub = _tasks_disk_usage(root)
     if tot_b > warn_mb * 1048576:
         asks += 1
@@ -10177,6 +10549,10 @@ def main(argv):
         return 0
     if cmd == "manifest":
         msg, rc = kit_manifest(Path(__file__).resolve().parent.parent, "--check" in argv, opt(argv, "--set-version"))
+        print(msg)
+        return rc
+    if cmd == "init":
+        msg, rc = init_cmd(Path(os.environ.get("FACTORY_ROOT") or os.getcwd()), argv)
         print(msg)
         return rc
     root = find_root(os.environ.get("FACTORY_ROOT") or os.getcwd())
@@ -10328,14 +10704,8 @@ def main(argv):
             msg, rc = "TRUST=ERROR approve with exactly `python scripts/factory.py trust --accept` (nothing before or after it)", 2
         else:
             msg, rc = trust(root, "--accept" in argv)
-    elif cmd == "upgrade" and len(argv) > 1:
-        uh = opt(argv, "--harness")
-        if uh:
-            uh = HARNESS_ALIASES.get(uh.strip().lower(), uh.strip().lower())
-        tier_opt = opt(argv, "--tier")
-        gate_only = "--gate-only" in argv
-        core_only = "--core-only" in argv or (bool(uh) and uh != "claude" and not gate_only and not tier_opt)
-        msg, rc = upgrade(root, argv[1], "--apply" in argv, core_only=core_only, gate_only=gate_only, tier=tier_opt)
+    elif cmd == "upgrade":
+        msg, rc = upgrade_cmd(root, argv)
     elif cmd == "export" and len(argv) > 1:
         msg, rc = export(root, argv[1], opt(argv, "--mode", "history"), opt(argv, "--branch"), opt(argv, "--test"),
                          opt(argv, "--message", "Initial import"))

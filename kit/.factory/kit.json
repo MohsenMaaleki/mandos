@@ -1,6 +1,6 @@
 {
  "kit": "mandos",
- "version": "0.3.5",
+ "version": "0.3.6",
  "tested_with": "2.1.358",
  "editable": [
   "scripts/gate.cmd",
@@ -112,7 +112,7 @@
   ".claude/agents/security-reviewer.md": "b3e6572f2201dd7bde4ef9c70c8e75213834588227426e228379c91fc27dbcc8",
   ".claude/agents/ui-reviewer.md": "b294f6ace11ccfebb8dfb5c275ee2d1a4cef16bafa03bb63cff6aebdd9ba52c3",
   ".claude/agents/web-tester.md": "90b896018d47e0469ddac5f3cc2bdf7b9f8127679d021fb531fa7155bd9f3793",
-  ".claude/settings.factory.json": "00dd0c373ca65b1cb974d77ba2dc4fce0b4a94bed69a877a176bc59fa65af86d",
+  ".claude/settings.factory.json": "0086685862f90dcedf0f18f5dee022fafa14783998aad0d3ebd64ce7506a6f6b",
   ".claude/skills/factory-architecture/SKILL.md": "fec86c492ae401c37169c78f6fbe3abf86f23e5f5af49617af0f251d38494694",
   ".claude/skills/factory-auto/SKILL.md": "f9ceb6a0040995f6305e53d2d0047635111ca88896e37c35572562eee18d6078",
   ".claude/skills/factory-build/SKILL.md": "71a3feac075cfce8d7314ef288d1c5a2ecfe48cd5361069b6a6fe822123d9c1b",
@@ -139,9 +139,9 @@
   "scripts/adb.sh": "ae4756d05c8a5782e79905c04d3c84e04124593817afa667c8081462d5cd4e50",
   "scripts/box/node.Dockerfile": "42f021519ecf76ba1cb528fa1580f415c17b9cc57b75de313a983578b3aabc6c",
   "scripts/box/python.Dockerfile": "1102089726e2cdf6abf645c0db25511604894f43df3760e7181f556580345d17",
-  "scripts/box.sh": "3b4ecf37a4eca0e3f3a33610e87660760b3d01e3134674b804dad9e97ddb802c",
+  "scripts/box.sh": "e4b7e3ba28acde7838dfea66710490bece69852fd9a70576a4e942d25bb1d880",
   "scripts/device.sh": "9d0db462ee98611b2a34b793be19756a0925a6d43c5fe84a6cfa72996aa3af51",
-  "scripts/factory.py": "d3abb50f48ef5fd8c508b90b196db098aa539624ae254a2e4a59ba3f6751e824",
+  "scripts/factory.py": "58dbb321b6e9b9f233f39b909a39413a982cb26de8cae1e5fd91d89d14367d95",
   "scripts/gate.cmd": "d7a4e33fde9c85eb2a20f81c37d94745ce74c9d1e816bc08639ae582b0ff41ed",
   "scripts/gate.deps.cmd": "ccb4c1df133580cd9fdc58a12e48031fbad3126415ad6af9b990ecbb6b3b1b20",
   "scripts/gate.full.cmd": "0e3639298de8f4420eb00209d4d66c593cbc1b1f150edbda0ec2df5a7b74dc6a",
@@ -149,7 +149,7 @@
   "scripts/gate.sh": "b380fc2f81dfbbbe3efad63a13593221fffb7e93220ff322a54c49c59c979761",
   "scripts/hook.sh": "1bd8d4ed0292c7c7955a9b46113de299449f2a99221ea69b93f25488d1436707",
   "scripts/launch-leader.sh": "e7cf8b3dba5c74130db814a183586232f868c9e951c5e21e46a21990b74f27d9",
-  "scripts/selftest.sh": "9fc38e750523636c245fba48e8e092c2716a1b74912dd1e5ff0e7981e0c7899c",
+  "scripts/selftest.sh": "9a1cbc0bf4dc1371a2722225fb8ee73f4f97f38321a798bd782f8e054ef4063f",
   "scripts/verify.cmd": "fadf4ee3006d9e1fe203925a076db82e603d48a77162796698f2299e21beb31b",
   "scripts/web.sh": "be109dc34b95e420c5bd0ece088e50cc1705e6f57aca724fa0f551a3a8e3899e"
  },

@@ -3690,6 +3690,70 @@ o_tel="$(cd "$TG5" && "$PYC" -I -B scripts/factory.py telemetry 2>&1)"
 printf '%s\n' "$o_tel" | grep -q 'by step: run=1.0m (1), manual=0.5m (1)' \
   && ok || bad "0.3.5 telemetry should bucket legacy untagged cmd=run as run: $o_tel"
 rm -rf "$TG5"
+
+# 0.3.6 regressions: one-command init (stack + harness auto-detection, GEMINI.md @AGENTS.md, dual-harness --harness all), pathless upgrade + parent-folder resolution, 3-tier Docker storage lifecycle (mark_vol_used, install /cache tarball prune, box.sh gc --idle-days from box_mode=off)
+TI6="$(mktemp -d)"; git -C "$TI6" init -q -b main
+git -C "$TI6" config user.email t@e; git -C "$TI6" config user.name t
+printf '[project]\nname = "demo"\n[tool.ruff]\nline-length = 100\n' > "$TI6/pyproject.toml"
+o_i1="$(cd "$TI6" && MANDOS_KIT_DIR="$PLUGW" "$PYC" -I -B "$PLUGW/scripts/factory.py" init --harness gemini 2>&1)"
+printf '%s\n' "$o_i1" | grep -q 'INIT=OK .* stack=python harness=gemini tier=core box_mode=ship' \
+  && [ -f "$TI6/AGENTS.md" ] && [ -f "$TI6/GEMINI.md" ] && grep -q '@AGENTS.md' "$TI6/GEMINI.md" \
+  && [ -f "$TI6/.agents/skills/factory-spec/SKILL.md" ] && [ ! -d "$TI6/.claude" ] \
+  && grep -q 'ruff check \. && pytest -v' "$TI6/scripts/gate.cmd" \
+  && grep -q 'pip-audit --strict' "$TI6/scripts/gate.deps.cmd" \
+  && [ "$(git -C "$TI6" config --get core.hooksPath)" = ".githooks" ] \
+  && ok || bad "0.3.6 init --harness gemini on Python repo failed: $o_i1"
+
+# Pathless upgrade (via MANDOS_KIT_DIR) + parent-folder (<mandos> instead of <mandos>/kit) auto-resolution
+o_u1="$(cd "$TI6" && MANDOS_KIT_DIR="$PLUGW" "$PYC" -I -B scripts/factory.py upgrade 2>&1)"
+printf '%s\n' "$o_u1" | grep -q 'UPGRADE=PLAN .* layer=core' && ok || bad "0.3.6 pathless upgrade via MANDOS_KIT_DIR failed: $o_u1"
+TPAR6="$(mktemp -d)"; mkdir -p "$TPAR6/kit/.factory"
+cp "$PLUG/.factory/kit.json" "$TPAR6/kit/.factory/kit.json"
+TPAR6W="$TPAR6"; command -v cygpath >/dev/null 2>&1 && TPAR6W="$(cygpath -m "$TPAR6")"
+o_u2="$(cd "$TI6" && "$PYC" -I -B scripts/factory.py upgrade "$TPAR6W" 2>&1)"
+printf '%s\n' "$o_u2" | grep -q 'UPGRADE=PLAN' && ok || bad "0.3.6 upgrade should auto-resolve <mandos> root to <mandos>/kit: $o_u2"
+rm -rf "$TI6" "$TPAR6"
+
+TI6N="$(mktemp -d)"; git -C "$TI6N" init -q -b main
+git -C "$TI6N" config user.email t@e; git -C "$TI6N" config user.name t
+printf '{"name":"demo","scripts":{"lint":"eslint .","typecheck":"tsc --noEmit","test":"vitest"}}\n' > "$TI6N/package.json"
+printf 'lockfileVersion: 9.0\n' > "$TI6N/pnpm-lock.yaml"
+o_i2="$(cd "$TI6N" && MANDOS_KIT_DIR="$PLUGW" "$PYC" -I -B "$PLUGW/scripts/factory.py" init --harness all --box-mode off 2>&1)"
+printf '%s\n' "$o_i2" | grep -q 'INIT=OK .* stack=node harness=claude tier=full box_mode=off' \
+  && [ -f "$TI6N/CLAUDE.md" ] && [ -f "$TI6N/.claude/settings.json" ] \
+  && [ -f "$TI6N/AGENTS.md" ] && [ -f "$TI6N/GEMINI.md" ] && [ -f "$TI6N/.agents/hooks.json" ] \
+  && grep -q 'pnpm lint && pnpm typecheck && pnpm test -- --run --reporter=verbose' "$TI6N/scripts/gate.cmd" \
+  && ok || bad "0.3.6 init --harness all --box-mode off on pnpm repo failed: $o_i2"
+
+# box.sh mark_vol_used + install download-tarball prune + box.sh gc --idle-days (even from box_mode=off repo)
+grep -q 'rm -rf /cache/pnpm-store /cache/.pnpm-store /cache/npm /cache/pip /cache/yarn /cache/.yarn' "$PLUG/scripts/box.sh" \
+  && ok || bad "0.3.6 box.sh install should prune download tarball stores from /cache"
+(
+  VW="mandos-demo-work-111111" VC="mandos-demo-cache-111111" ROOT="/demo/repo"
+  eval "$(sed -n '/^mark_vol_used()/,/^}/p' "$PLUG/scripts/box.sh")"
+  mark_vol_used
+  grep -q '^mandos-demo-work-111111	[0-9][0-9]*	/demo/repo$' "$FACTORY_LOCK_DIR/box-used.tsv" \
+    && grep -q '^mandos-demo-cache-111111	[0-9][0-9]*	/demo/repo$' "$FACTORY_LOCK_DIR/box-used.tsv"
+) && ok || bad "0.3.6 box.sh mark_vol_used did not write box-used.tsv"
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  VGC="mandos-selftest-gc-$$"
+  DGC="$(mktemp -d)"
+  DGCW="$DGC"; command -v cygpath >/dev/null 2>&1 && DGCW="$(cygpath -m "$DGC")"
+  docker volume create --label "factory.root=$DGCW" --label "mandos.project=selftest-gc-$$" "$VGC" >/dev/null
+  old_ep=$(( $(date +%s) - 18 * 86400 ))
+  printf '%s\t%s\t%s\n' "$VGC" "$old_ep" "$DGCW" >> "$FACTORY_LOCK_DIR/box-used.tsv"
+  o_gc0="$(cd "$TI6N" && bash scripts/box.sh gc --idle-days 0 2>&1)"
+  docker volume inspect "$VGC" >/dev/null 2>&1 \
+    && ok || bad "0.3.6 box.sh gc --idle-days 0 should keep existing folder's volume: $o_gc0"
+  o_gc14="$(cd "$TI6N" && bash scripts/box.sh gc --idle-days 14 2>&1)"
+  ! docker volume inspect "$VGC" >/dev/null 2>&1 \
+    && printf '%s\n' "$o_gc14" | grep -q "removed $VGC (idle 18d >= 14d" \
+    && ! grep -q "^$VGC	" "$FACTORY_LOCK_DIR/box-used.tsv" \
+    && ok || bad "0.3.6 box.sh gc --idle-days 14 should evict 18d-idle volume from box_mode=off repo: $o_gc14"
+  docker volume rm -f "$VGC" >/dev/null 2>&1 || true
+  rm -rf "$DGC"
+fi
+rm -rf "$TI6N"
 cd "$T"; rm -rf "$TA"
 
 echo "selftest: $pass passed, $failn failed"

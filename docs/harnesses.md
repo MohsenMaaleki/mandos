@@ -1,4 +1,49 @@
-# Using mandos with any harness (Antigravity `agy` CLI, Codex, OpenCode, Gemini CLI, Cursor, generic)
+# Using mandos with any harness (Gemini CLI, Antigravity `agy`, Codex, OpenCode, Cursor, Claude Code)
+
+You don't need to clone Mandos manually or pass folder paths to install or upgrade it.
+
+## Quick setup for any coding agent *(3 steps)*
+
+### 1. Run `mandos init` inside your git repository
+Pick either `uvx` or the zero-dependency `install.py` bootstrapper, passing `--harness <gemini|agy|codex|opencode|cursor|claude|all>` (or omit `--harness` to auto-detect):
+
+```bash
+# With uv (recommended):
+uvx --from git+https://github.com/MohsenMaaleki/mandos mandos init --harness gemini
+
+# Without uv (macOS / Linux / Git Bash):
+curl -fsSL https://raw.githubusercontent.com/MohsenMaaleki/mandos/main/install.py | python3 - --harness gemini
+
+# Without uv (Windows PowerShell):
+$env:MANDOS_HARNESS="gemini"; irm https://raw.githubusercontent.com/MohsenMaaleki/mandos/main/install.py | python -
+```
+What `init` configures automatically:
+- Detects your stack (`node`, `expo`, `python`, `rust`, `go`) and writes stack-matched `scripts/gate.cmd`, `scripts/gate.deps.cmd`, and `scripts/gate.full.cmd`.
+- Writes `.factory.json` (`"box_mode": "ship"` by default when Docker applies; pass `--box-mode strict` or `--box-mode off` to override) and wires `git config core.hooksPath .githooks`.
+- Generates the exact instruction, skill, and hook files your chosen harness reads:
+  - **Gemini CLI (`--harness gemini`):** `GEMINI.md` (with `@AGENTS.md`), `AGENTS.md`, and `.agents/skills/factory-*/SKILL.md`.
+  - **Antigravity (`--harness agy`):** `AGENTS.md`, `.agents/skills/factory-*/SKILL.md`, and `.agents/hooks.json` protojson hooks.
+  - **Codex / OpenCode / Cursor (`--harness codex|opencode|cursor`):** `AGENTS.md` and `.agents/skills/factory-*/SKILL.md`.
+  - **Side-by-side multi-agent repo (`--harness all`):** Full `.claude/` + `CLAUDE.md` + `AGENTS.md` + `GEMINI.md` + `.agents/skills/` + `.agents/hooks.json`.
+
+### 2. Review, approve, and commit
+```bash
+python scripts/factory.py trust            # lists every command & instruction file
+python scripts/factory.py trust --accept   # signs approval locally (outside git)
+bash scripts/box.sh build && bash scripts/box.sh install   # skip if box_mode is "off"
+bash scripts/gate.sh --check && python scripts/factory.py doctor
+git add -A && FACTORY_UNLOCK=1 bash scripts/gate.sh init && git add -A && git commit -m "chore: add mandos"
+```
+
+### 3. Upgrade later *(one command, no path)*
+```bash
+python scripts/factory.py upgrade --apply
+```
+*(Offline or testing a local Mandos checkout? `python scripts/factory.py upgrade ../mandos --apply` also works.)*
+
+---
+
+## Progressive 3-tier architecture
 
 Mandos splits into three progressive layers recorded in `.factory/kit.json` (`layers`):
 
@@ -58,74 +103,21 @@ In Claude Code (`SubagentHandback`) and Antigravity with `.agents/hooks.json` (`
 - Run `python scripts/factory.py review-record .tasks/<ID|feature>.<review|sec|ui>.md` right after a fresh reviewer writes its report (verifies `VERDICT: APPROVE|CHANGES` and any triggered `.factory/checks.md` items, then binds the verdict to the `.pack.md` or current tree).
 - As a safety net, `factory.py review-status`, `review-waive`, and `.githooks/commit-msg` also auto-sync unrecorded `.tasks/<name>.{review,sec,ui}.md` files from disk (scoped to the active feature in `.tasks/STATE.md`), so an unfixed `VERDICT: CHANGES` still blocks commits even if `review-record` was forgotten.
 
-## Google Antigravity (`agy` CLI, IDE & App) — standalone or side-by-side with Claude Code
+## Agent-specific tips (Gemini CLI, Antigravity `agy`, Codex, OpenCode, Cursor)
 
-Antigravity discovers `AGENTS.md` and `GEMINI.md` (capped at 24 KB per file), portable skills under `.agents/skills/*/SKILL.md` (requiring strict YAML frontmatter), and lifecycle hooks in `.agents/hooks.json`.
-
-### Option A: Side-by-side in the same repository (Claude Code + `agy` CLI)
-Keep the full 50-file install so Claude Code keeps `.claude/` while `agy` CLI gets `AGENTS.md`, portable `.agents/skills/factory-*/SKILL.md` (with `$0` / `$ARGUMENTS` and `allowed-tools` cleaned automatically), and optional `.agents/hooks.json`:
-
-```bash
-python scripts/factory.py adapter agy --write --hooks
-python scripts/factory.py trust
-python scripts/factory.py trust --accept
-```
-- Claude Code reads `CLAUDE.md` + `.claude/skills/` and ignores `.agents/`; `agy` CLI reads `AGENTS.md` + `.agents/skills/` (and `.agents/hooks.json` if `--hooks` was passed).
-- Future `python scripts/factory.py upgrade "<path to mandos>/kit" --apply` runs automatically refresh `.agents/skills/factory-*/SKILL.md` whenever `.agents/skills/` is present.
-- To launch `agy` with all mapped `read_only_dirs` passed as `--add-dir`: `python scripts/factory.py dirs --launch --agy`.
-- To use `agy` CLI as an automated cross-model reviewer from Claude Code (or vice versa), set `"second_opinion_cmd": "agy --disable-slash-commands -p < \"$FACTORY_PROMPT\""` in `.factory.json`.
-- **Sandboxed execution note (`agy`, Codex `workspace-write`, Gemini CLI):** Commands that access Docker, `.git/`, `~/.factory/`, or external directories (`gate.sh`, `box.sh`, `web.sh`, `device.sh`, `trust --accept`, `commit-protected`, `upgrade <external-dir>`, and `git commit`) require host/unsandboxed execution. `trust --accept` writes `~/.factory/trust/<hash>.sig` atomically before touching `.factory/trust.json` (and rolls back cleanly if `.git/` is read-only), so a blocked sandbox attempt never leaves `.factory/trust.json` dirty. On Windows under `agy --sandbox`, MSYS2 Git Bash (`usr\bin\bash.exe`) also requires unsandboxed execution (`0xC0000022`); PowerShell full-path invocations (`& "C:\Program Files\Git\bin\bash.exe" scripts/gate.sh ...`) are supported natively by the guard.
-
-### Option B: Standalone `agy` CLI (`--core-only`)
-Follow the steps below with `"harness": "agy"` (or `"antigravity"`) and `python scripts/factory.py adapter agy --write --hooks`.
-
-## Setup for Antigravity (`agy`), Codex, OpenCode, Gemini CLI, Cursor, or a generic harness
-
-1. Create `.factory.json` with your `"harness"` (`"agy"`, `"codex"`, `"opencode"`, `"gemini"`, `"cursor"`, or `"generic"`) and `"box"` + `"box_mode"` (`"ship"` for fast host task gates + Docker at ship/deps/probes, `"strict"` for full container lockdown, or `"off"` when no container is used; legacy `"no_box": "<reason>"` also works):
-   ```json
-   { "harness": "agy", "box": "node", "box_mode": "ship", "models_preset": "balanced", "gate_attempts": 3 }
-   ```
-2. Install core files only (skips `.claude/`, `CLAUDE.factory.md`, `scripts/hook.sh`, `scripts/launch-leader.sh`):
-   ```bash
-   python "<path to mandos>/kit/scripts/factory.py" upgrade "<path to mandos>/kit" --core-only --apply
-   git config core.hooksPath .githooks
-   ```
-   *(If you use both Claude Code and another harness in the same repo, omit `--core-only` so both layers stay installed.)*
-3. Generate or update `AGENTS.md` and portable `.agents/skills/factory-*/SKILL.md` (user text outside `<!-- mandos:start --> ... <!-- mandos:end -->` is preserved; add `--hooks` on `agy` to also write `.agents/hooks.json`):
-   ```bash
-   python scripts/factory.py adapter --write
-   ```
-   - **Antigravity (`agy` CLI / IDE / App):** reads `AGENTS.md`, `GEMINI.md`, `.agents/skills/factory-*/SKILL.md`, and optional `.agents/hooks.json` (`adapter agy --write --hooks`).
-   - **Codex / OpenCode / Cursor:** read `AGENTS.md` and `.agents/skills/factory-*/SKILL.md` natively at repo root.
-   - **Gemini CLI:** reads `AGENTS.md` (or add `@AGENTS.md` to `GEMINI.md`).
-   - **Claude Code + another harness:** keep `CLAUDE.md` (add `@AGENTS.md` only if you put custom project rules outside the `<!-- mandos:start -->` block in `AGENTS.md`).
-4. Put your stack's commands in `scripts/gate.cmd`, `scripts/gate.deps.cmd` and `scripts/gate.full.cmd`: one line each,
-   `&&`-joined, with a test runner that prints test names ([guide.md](guide.md) §6 has a line per stack). As shipped they
-   hold an Expo/pnpm example.
-5. Read and approve the files that decide what runs here, then build the box image (only with `"box"` set). The gate,
-   `verify` and `second-opinion` run what the command files say, so `.factory.json`, `scripts/gate*.cmd`,
-   `scripts/verify.cmd`, the kit's own scripts and hooks, the box's files and the workflows are on this list next to
-   the instruction files. The approval is signed with your own key and kept outside git (a `trust.json` that came
-   with a clone approves nothing), and until it is given, or after a listed file is new, changed or deleted, the
-   gate, the box, `verify` and `second-opinion` refuse to run:
-   ```bash
-   python scripts/factory.py trust            # lists them
-   python scripts/factory.py trust --accept   # after you have read them; it commits its own lock file
-   bash scripts/box.sh build
-   ```
-6. Install the box's dependencies (only with `"box"` set, so `--check` and `doctor` see the box's own tools), check
-   the setup, then run the adoption gate and commit:
-   ```bash
-   bash scripts/box.sh install
-   bash scripts/gate.sh --check
-   python scripts/factory.py doctor
-   git add -A
-   # On Windows only: record executable bits before stamping so the stamped tree matches the index
-   # git update-index --chmod=+x .githooks/pre-commit .githooks/pre-merge-commit .githooks/commit-msg scripts/*.sh
-   FACTORY_UNLOCK=1 bash scripts/gate.sh init && git add -A && git commit -m "chore: add mandos"
-   ```
-   When `"harness"` is not `"claude"`, `doctor` skips Claude-only binary/settings/mod checks (unless the full Claude layer is also installed side-by-side) and verifies core files,
-   `AGENTS.md`, git hooks, gate tools, Docker/box, extensions, and trust locks.
+- **Gemini CLI:**
+  - `mandos init --harness gemini` writes `@AGENTS.md` at the top of `GEMINI.md` so Gemini CLI always loads the Mandos protocol alongside your own `GEMINI.md` notes.
+  - Optional live tool guard in `.gemini/settings.json`: wire `BeforeTool` to `python -I -B scripts/factory.py hook guard` and `SessionStart` to `python -I -B scripts/factory.py hook session_state` (`factory.py hook` speaks Gemini CLI's hook JSON natively).
+- **Google Antigravity (`agy` CLI / IDE / App):**
+  - Already using Claude Code and want `agy` side-by-side? Run `python scripts/factory.py adapter agy --write --hooks`, then `trust --accept`.
+  - Launch `agy` with read-only external folders (`read_only_dirs`): `python scripts/factory.py dirs --launch --agy`.
+- **Codex CLI, OpenCode & Cursor:**
+  - Read `AGENTS.md` and `.agents/skills/factory-*/SKILL.md` natively at the repo root.
+  - Cursor's `.cursor/hooks.json` (`beforeShellExecution`) and OpenCode's JSON hooks work directly with `python -I -B scripts/factory.py hook guard`.
+  - When spawning sub-process workers (`codex exec`, `opencode run`, `gemini -p`), set `FACTORY_AGENT_ROLE=implementer` (or `reviewer`, `security-reviewer`, `ui-reviewer`) for automatic subagent isolation.
+- **Sandboxed execution (`agy`, Codex `workspace-write`, Gemini CLI):**
+  - Read-only workspace queries (`factory.py status | ready | next | lint | map | architecture | telemetry | trust`) run directly inside the sandbox.
+  - Commands that touch Docker, `.git/`, `~/.factory/`, or network (`gate.sh`, `box.sh`, `web.sh`, `device.sh`, `trust --accept`, `commit-protected`, `upgrade --apply`, `git commit`) run outside the sandbox. `trust --accept` writes `~/.factory/trust/<hash>.sig` atomically before `.factory/trust.json`, so a blocked sandbox attempt never leaves `.factory/trust.json` dirty.
 
 ## Abstract model tiers (`frontier` / `strong` / `fast`)
 

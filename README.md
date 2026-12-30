@@ -7,8 +7,8 @@
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-0.3.5-0B63CE?style=flat-square" alt="Version 0.3.5" />
-    <img src="https://img.shields.io/badge/agents-Claude%20%C2%B7%20agy%20%C2%B7%20Codex%20%C2%B7%20OpenCode%20%C2%B7%20Gemini%20%C2%B7%20Cursor-1E293B?style=flat-square" alt="Agents: Claude, agy, Codex, OpenCode, Gemini, Cursor" />
+    <img src="https://img.shields.io/badge/version-0.3.6-0B63CE?style=flat-square" alt="Version 0.3.6" />
+    <img src="https://img.shields.io/badge/agents-Claude%20%C2%B7%20agy%20%C2%B7%20Gemini%20%C2%B7%20Codex%20%C2%B7%20OpenCode%20%C2%B7%20Cursor-1E293B?style=flat-square" alt="Agents: Claude, agy, Gemini, Codex, OpenCode, Cursor" />
     <img src="https://img.shields.io/badge/box__mode-ship%20%C2%B7%20strict%20%C2%B7%20off-0F766E?style=flat-square" alt="Box modes: ship, strict, off" />
     <img src="https://img.shields.io/badge/self--tests-1%2C700%2B%20passing-059669?style=flat-square" alt="1,700+ self-tests passing" />
     <img src="https://img.shields.io/badge/license-MIT-334155?style=flat-square" alt="License: MIT" />
@@ -36,61 +36,51 @@ AI coding agents move fast — and cut corners when stuck: claiming *"tests pass
 
 ---
 
-## Quick start
+## Quick start *(no manual clone or folder path needed)*
 
-### 1. With Claude Code *(recommended — 2 minutes)*
+### 1. Initialize in your project repo *(one command — works for every agent)*
 
-1. Clone Mandos anywhere on your machine:
-   ```bash
-   git clone https://github.com/MohsenMaaleki/mandos.git
-   ```
-2. Open Claude Code inside your target project and paste:
-   ```text
-   Read "<path to mandos>/kit/INSTALL.md" and install the kit in this repo.
-   ```
-Mandos detects your stack, configures your gate commands and Docker mode (`"box_mode": "ship"` by default), and asks before trusting any script.
-
-### 2. Add Antigravity (`agy` CLI / IDE) side-by-side *(30 seconds)*
-
-Already using Claude Code and want `agy` CLI (or Google Antigravity IDE/App) in the **same repository**? Run:
+Run inside any git repository (auto-detects your stack **and** installed coding agent):
 
 ```bash
-python scripts/factory.py adapter agy --write --hooks
-python scripts/factory.py trust && python scripts/factory.py trust --accept
+# With uv (recommended — zero global install):
+uvx --from git+https://github.com/MohsenMaaleki/mandos mandos init
+
+# Or without uv (macOS / Linux / Git Bash):
+curl -fsSL https://raw.githubusercontent.com/MohsenMaaleki/mandos/main/install.py | python3 -
 ```
-This keeps `.claude/` intact while generating `AGENTS.md`, portable `.agents/skills/factory-*/SKILL.md` (auto-refreshed on every `upgrade --apply`), and `.agents/hooks.json` protojson `PreToolUse` + `SessionStart` hooks.
+*(Windows PowerShell without `uv`: `irm https://raw.githubusercontent.com/MohsenMaaleki/mandos/main/install.py | python -` · Or install `mandos` once globally with `uv tool install git+https://github.com/MohsenMaaleki/mandos` / `pipx install git+https://github.com/MohsenMaaleki/mandos` and run `mandos init` in any repo.)*
 
-<details>
-<summary><strong>Standalone Antigravity (<code>agy</code> CLI), Codex, OpenCode, Gemini CLI, Cursor, or Level 1 <code>--gate-only</code> adoption</strong></summary>
+### 2. Review & approve once
 
-1. Create `.factory.json` in your target repo (`"harness"`: `agy` | `codex` | `opencode` | `gemini` | `cursor` | `generic`, `"box"`: `node` | `python`, `"box_mode"`: `ship` | `strict` | `off`):
-   ```json
-   { "harness": "agy", "box": "node", "box_mode": "ship", "models_preset": "balanced", "gate_attempts": 3 }
-   ```
-2. Install the harness-neutral core (`--core-only`, 26 files — or `--gate-only`, 16 files for just the gate + git hooks + CI), wire git hooks, and write `AGENTS.md` + `.agents/skills/` (add `--hooks` on `agy` for `.agents/hooks.json`):
-   ```bash
-   python "<path to mandos>/kit/scripts/factory.py" upgrade "<path to mandos>/kit" --core-only --apply
-   git config core.hooksPath .githooks
-   python scripts/factory.py adapter --write --hooks
-   ```
-3. Put your stack's commands in `scripts/gate.cmd`, `scripts/gate.deps.cmd`, and `scripts/gate.full.cmd` (examples in [`docs/guide.md`](docs/guide.md)).
-4. Approve the command files, verify, and commit:
-   ```bash
-   python scripts/factory.py trust
-   python scripts/factory.py trust --accept
-   bash scripts/box.sh build && bash scripts/box.sh install   # skip if box_mode is "off"
-   bash scripts/gate.sh --check && python scripts/factory.py doctor
-   git add -A
-   # On Windows only: record executable bits before stamping so the stamped tree matches the index
-   # git update-index --chmod=+x .githooks/pre-commit .githooks/pre-merge-commit .githooks/commit-msg scripts/*.sh
-   FACTORY_UNLOCK=1 bash scripts/gate.sh init && git add -A && git commit -m "chore: add mandos"
-   ```
-
-</details>
-
-**Upgrading an existing project:**
 ```bash
-python scripts/factory.py upgrade "<path to mandos>/kit" --apply
+python scripts/factory.py trust            # see the command & instruction files
+python scripts/factory.py trust --accept   # sign approval with your local key
+```
+*(Using Docker `"ship"` or `"strict"` mode? Run `bash scripts/box.sh build && bash scripts/box.sh install` once, then commit.)*
+
+> **Prefer letting your AI agent finish setup?** Open **Claude Code, Antigravity (`agy`), Gemini CLI, Codex, OpenCode, or Cursor** in the repo and paste:
+> ```text
+> Fetch https://raw.githubusercontent.com/MohsenMaaleki/mandos/main/install.py and run it with python to initialize Mandos for this repo, verify `scripts/gate.cmd`, and show me `python scripts/factory.py trust` for approval.
+> ```
+
+### Pick your coding agent *(solo or side-by-side in one repo)*
+
+`mandos init` auto-detects what you use, or pass `--harness <name>` explicitly:
+
+| Coding agent | One-line setup | Files it reads automatically | Guard & hook support |
+|---|---|---|---|
+| **Claude Code** | `mandos init --harness claude` | `CLAUDE.md` + `.claude/skills/` + 9 subagents | Full (`PreToolUse`, `SessionStart`, `SubagentStop`, `Stop`) |
+| **Antigravity (`agy` CLI / IDE)** | `mandos init --harness agy` | `AGENTS.md` + `.agents/skills/` | Full protojson (`.agents/hooks.json` + subagent isolation) |
+| **Gemini CLI** | `mandos init --harness gemini` | `GEMINI.md` (`@AGENTS.md`) + `.agents/skills/` | `BeforeTool` / `SessionStart` hooks + git hooks & gate |
+| **Codex CLI** | `mandos init --harness codex` | `AGENTS.md` + `.agents/skills/` | `FACTORY_AGENT_ROLE` isolation + git hooks & gate |
+| **OpenCode** | `mandos init --harness opencode` | `AGENTS.md` + `.agents/skills/` | JSON hooks + `FACTORY_AGENT_ROLE` + git hooks & gate |
+| **Cursor** | `mandos init --harness cursor` | `AGENTS.md` + `.agents/skills/` | `beforeShellExecution` hook + git hooks & gate |
+| **Multiple agents in one repo** | `mandos init --harness all` | `CLAUDE.md` + `AGENTS.md` + `GEMINI.md` + `.agents/skills/` | Both `.claude/` and `.agents/hooks.json` stay in sync |
+
+**Upgrading any project later *(no path required)*:**
+```bash
+python scripts/factory.py upgrade --apply
 ```
 *(Requirements: `git`, `bash`/Git Bash, Python 3.9+, `gitleaks`, `semgrep`, and Docker for `ship`/`strict` modes.)*
 
@@ -163,7 +153,8 @@ python scripts/factory.py adapter agy --write --hooks   # Sync AGENTS.md, .agent
 python scripts/factory.py carry                         # "Fix in next task" queue from non-blocking review items
 python scripts/factory.py review-record .tasks/T01.review.md  # Bind a non-Claude review verdict to the tree
 python scripts/factory.py telemetry [--feature active]  # Scoped bottlenecks, box step breakdown & SDLC health
-python scripts/factory.py tidy --apply                  # Prune old logs, screenshots, APKs & closed notes
+python scripts/factory.py tidy --apply                  # Prune old logs, screenshots, APKs, notes & idle >=14d Docker volumes
+bash scripts/box.sh gc [--idle-days 14]                 # Reclaim dormant/deleted project Docker volumes & stale box images
 python scripts/factory.py export <dir>                  # Clean client handover with zero kit files or leaks
 ```
 
@@ -246,5 +237,5 @@ Start with [`docs/guide.md`](docs/guide.md), or jump straight to a topic:
 
 ---
 
-**Status:** `0.3.5` — used daily, actively evolving · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md)  
+**Status:** `0.3.6` — used daily, actively evolving · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md)  
 **License:** MIT — see [LICENSE](LICENSE).

@@ -1,7 +1,6 @@
-# Install the factory kit into this repository (instructions for a Claude Code session)
+# Install the factory kit into this repository (any coding agent: Claude Code, Antigravity `agy`, Gemini CLI, Codex, OpenCode, or Cursor)
 
-You are running inside the project repository. The kit folder is the directory the human gave you (call it KIT; it
-contains this file). Do every step below in order, without asking, except the mod installs in step 9 and the human approvals in step 10.
+You are running inside the project repository. You can bootstrap Mandos in one command without needing a local clone path (`uvx --from git+https://github.com/MohsenMaaleki/mandos mandos init` or `curl -fsSL https://raw.githubusercontent.com/MohsenMaaleki/mandos/main/install.py | python3 -`), or if the human gave you a local kit folder (call it KIT; it contains this file), run `python "KIT/scripts/factory.py" init`. Do every step below in order, without asking, except the optional Claude mod installs in step 9 and the human approvals in step 10.
 Report one line per step. Use `bash` and `python` commands: Git Bash on Windows, the normal shell on macOS and Linux
 (`python3` where `python` is not a command there). Never edit files inside KIT.
 
@@ -41,9 +40,14 @@ Choose `"box_mode"` to match the repo's threat model and speed budget:
 `scripts/box/` and adapt it. For repos that commit generated bundles (e.g. `static/`), add
 `"box_sync_out": ["<path>"]` in `.factory.json` so `box.sh run` syncs sanitized plain files back directly.
 
-## 4. Copy the kit
+## 4. Copy or upgrade the kit
+For a brand-new install, `init` creates `.factory.json`, copies the right tier of files, wires `.githooks`, writes stack-matched `scripts/gate*.cmd`, and syncs `CLAUDE.md` / `AGENTS.md` / `GEMINI.md` / `.agents/skills/` / hooks in one step:
 ```
-python "KIT/scripts/factory.py" upgrade "KIT" --apply
+python "KIT/scripts/factory.py" init [--harness auto|claude|agy|gemini|codex|opencode|cursor|all] [--box-mode ship|strict|off]
+```
+For an already-installed repo, upgrade in-place (omit `"KIT"` to fetch the latest release from GitHub automatically, or pass `"KIT"` / the Mandos root folder):
+```
+python scripts/factory.py upgrade --apply
 ```
 *(Progressive adoption & other harnesses: pass `--gate-only` / `--tier gate` to install only the 16-file Level 1 Safety Net — `gate.sh`, `.githooks/`, `box.sh`, and CI, optionally paired with `"gate_observe_until"` — and later promote to `--core-only` or `--tier full`. For Antigravity (`agy` CLI), Codex, Gemini CLI, Cursor, or another non-Claude harness alone: set `"harness": "<name>"` in `.factory.json` (`"agy"`, `"codex"`, `"gemini"`, `"cursor"`), pass `--core-only` to skip `.claude/` files, and run `python scripts/factory.py adapter --write [--hooks]`. If the user uses **both Claude Code and `agy` CLI** in the same repo, keep the full install and run `python scripts/factory.py adapter agy --write [--hooks]` so `AGENTS.md` and portable `.agents/skills/` stay synced side-by-side. See `docs/harnesses.md` in the mandos repository, next to KIT: it is not copied here.)*
 It prints ADD/UPDATE/KEEP per file. KEEP means a file of the same name already exists here and differs: the kit's

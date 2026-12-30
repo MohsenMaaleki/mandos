@@ -19,8 +19,8 @@
 #                                          "probe_url", never one of "probe_prod_urls"; the script can reach that host only)
 #   bash scripts/box.sh check [<cmd>...]   Docker reachable, image present (built if not), each <cmd> found inside the box
 #   bash scripts/box.sh shell              interactive shell inside the box, on the last synced tree (debugging)
-#   bash scripts/box.sh status [--all] | ps | rm | gc
-#                                          this checkout's image, volumes and running containers (ps / --all: across all checkouts)
+#   bash scripts/box.sh status [--all] | ps | rm | gc [--idle-days <N>]
+#                                          this checkout's image, volumes and running containers (gc: prune deleted or idle >=14d volumes & stale box images)
 # In: the files git would stage (tracked + untracked, not ignored) plus "box_copy_in" paths -> /work, a volume per checkout
 # (node_modules / .venv persist there between runs). Out: stdout and stderr only (the gate's log), plus "box_copy_out" paths,
 # copied to .tasks/box-out/ after a run. Exit code = the command's. A BOX=ERROR or BOX=TIMEOUT line means the box itself failed.
@@ -150,9 +150,15 @@ case "$CMD" in build|check|install|net|audit|run|probe|shell)
     esac
   fi;;
 esac
-NAME="$(cfg box)"; [ -n "$NAME" ] || err 'no "box" in .factory.json (e.g. "box": "node"); without it the gate runs on this machine'
-case "$NAME" in *[!A-Za-z0-9._-]*|'') err "bad box name '$NAME'";; esac
-DF="scripts/box/$NAME.Dockerfile"; [ -f "$DF" ] || err "$DF not found (the kit ships node and python; copy one for another stack)"
+NAME="$(cfg box)"
+if [ "$CMD" != gc ] && [ "$CMD" != ps ]; then
+  [ -n "$NAME" ] || err 'no "box" in .factory.json (e.g. "box": "node"); without it the gate runs on this machine'
+  case "$NAME" in *[!A-Za-z0-9._-]*|'') err "bad box name '$NAME'";; esac
+  DF="scripts/box/$NAME.Dockerfile"; [ -f "$DF" ] || err "$DF not found (the kit ships node and python; copy one for another stack)"
+else
+  [ -n "$NAME" ] || NAME="node"
+  DF="scripts/box/$NAME.Dockerfile"
+fi
 command -v docker >/dev/null 2>&1 || err "docker not found (install Docker Desktop, or Docker Engine on Linux: https://docs.docker.com/engine/install/)"
 TIMEOUT_BIN=""   # a coreutils timeout (macOS: gtimeout from Homebrew), never Windows' own timeout.exe
 for t in /usr/bin/timeout timeout gtimeout; do
@@ -251,7 +257,23 @@ ensure_image() {
   inspect_img && return 0
   echo "box: building $IMG from $DF (once per Dockerfile change)" >&2
   docker build --label "mandos.project=$PROJ" --label "mandos.box=$NAME" --label "factory.root=$ROOT" -f "$DF" -t "$IMG" scripts/box >&2 || err "image build failed ($DF)"
+  local _oldi
+  while IFS= read -r _oldi; do
+    _oldi="${_oldi%$'\r'}"
+    [ -n "$_oldi" ] && [ "$_oldi" != "$IMG" ] && docker image rm "$_oldi" >/dev/null 2>&1 || true
+  done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E "^(mandos-box:${PROJ}-${NAME}-|factory-box:${PROJ}-)" || true)
+  docker image prune -f --filter "label=mandos.project=$PROJ" >/dev/null 2>&1 || true
   inspect_img || { UID_IN=1000; HOME_IN=/home/box; }
+}
+mark_vol_used() {  # record last-used epoch for this checkout's volumes in ${FACTORY_LOCK_DIR:-~/.factory}/box-used.tsv
+  local d="${FACTORY_LOCK_DIR:-${HOME:-.}/.factory}" f t now
+  [ -d "$d" ] || { mkdir -p "$d" 2>/dev/null && chmod 700 "$d" 2>/dev/null; } || return 0
+  f="$d/box-used.tsv"; now="$(date +%s 2>/dev/null)" || return 0
+  t="$d/.box-used.$$"
+  { [ -f "$f" ] && awk -F'\t' -v w="$VW" -v c="$VC" '$1 != w && $1 != c' "$f" 2>/dev/null
+    printf '%s\t%s\t%s\n%s\t%s\t%s\n' "$VW" "$now" "$ROOT" "$VC" "$now" "$ROOT"
+  } > "$t" 2>/dev/null && mv -f "$t" "$f" 2>/dev/null || rm -f "$t" 2>/dev/null
+  return 0
 }
 setup() {
   [ "${BOX_SETUP_DONE:-0}" = 1 ] && return 0
@@ -267,6 +289,7 @@ setup() {
       docker run --rm --name "$(box_cname init "$sfx")" "${BOX_LABELS[@]}" --label "mandos.step=init" -u 0 --network none -v "$v:/v" "$IMG" chown "$UID_IN:$UID_IN" /v >/dev/null 2>&1 || err "cannot initialise volume $v"
     done
   fi
+  mark_vol_used
   BOX_SETUP_DONE=1
 }
 files() {  # NUL-separated: what git would stage, plus box_copy_in. ALONE (a remote probe): the probe's own files only.
@@ -354,6 +377,7 @@ find /work -mindepth 1 \( -name node_modules -o -name .venv -o -name .box \) -pr
 # remove empty folders bottom-up in one pruned walk (never entering node_modules / .venv / .box)
 find /work -mindepth 1 \( -name node_modules -o -name .venv -o -name .box \) -prune -o -type d -print 2>/dev/null | sort -r | xargs rmdir 2>/dev/null || true
 tar -xf - 2>/dev/null || { echo "BOX=ERROR could not unpack the tree inside the box"; exit 3; }
+mkdir -p /work/.box 2>/dev/null && date +%s > /work/.box/last_used 2>/dev/null || true
 set +e; sh -c "$BOX_CMD"; rc=$?
 # links are copied as links (and dropped on the other side), and a path that leads out of /work through one is skipped
 if [ -n "$BOX_OUT" ] && [ -d /out ]; then for p in $BOX_OUT; do
@@ -549,7 +573,11 @@ case "$CMD" in
 printf 'box: installing: %s\\n' \"\$BOX_INSTALL_CMD\"
 # an offline run (an agent's) may have written into the packages or the cache: an install with network starts from neither
 find /work -mindepth 1 \\( -name node_modules -o -name .venv \\) -prune -exec rm -rf {} + 2>/dev/null; find /cache -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null
-sh -c \"\$BOX_INSTALL_CMD\" && mkdir -p /work/.box && printf '%s' \"$sig\" > /work/.box/deps.sha"
+set +e; sh -c \"\$BOX_INSTALL_CMD\"; _irc=\$?; set -e
+# drop raw download tarballs/wheels once unpacked into /work (keeping /cache/corepack, /cache/mypy, /cache/ruff for offline runs)
+rm -rf /cache/pnpm-store /cache/.pnpm-store /cache/npm /cache/pip /cache/yarn /cache/.yarn 2>/dev/null || true
+[ \$_irc -eq 0 ] && mkdir -p /work/.box && printf '%s' \"$sig\" > /work/.box/deps.sha
+exit \$_irc"
     rc=$?; if [ $rc -eq 0 ] && [ $own = 1 ]; then deps_mark "$h" || rc=$?; fi
     exit $rc;;
   net)   [ -n "${1:-}" ] || err 'usage: box.sh net "<cmd>"'; runbox net net "$1";;
@@ -743,11 +771,66 @@ exit $rc'
       docker volume inspect "$v" >/dev/null 2>&1 && docker volume rm -f "$v" >/dev/null 2>&1 && echo "removed $v"
     done; : ;;
   gc)
+    IDLE_DAYS=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --idle-days) shift; IDLE_DAYS="${1:-}"; [ $# -gt 0 ] && shift ;;
+        --idle-days=*) IDLE_DAYS="${1#*=}"; shift ;;
+        *) err "usage: box.sh gc [--idle-days <0..3650>]" ;;
+      esac
+    done
+    [ -n "$IDLE_DAYS" ] || IDLE_DAYS="$(cfg box_gc_days)"
+    [ -n "$IDLE_DAYS" ] || IDLE_DAYS=14
+    case "$IDLE_DAYS" in ''|*[!0-9]*) err "usage: box.sh gc [--idle-days <0..3650>]";; esac
     ensure_docker
+    rm_v=0; rm_i=0; now="$(date +%s)"
+    uf="${FACTORY_LOCK_DIR:-${HOME:-.}/.factory}/box-used.tsv"
     while IFS= read -r v; do
       v="${v%$'\r'}"; [ -n "$v" ] || continue
+      [ -n "$(docker ps -a -q --filter "volume=$v" 2>/dev/null)" ] && continue
       p="$(docker volume inspect --format '{{index .Labels "factory.root"}}' "$v" 2>/dev/null | tr -d '\r')"
-      [ -n "$p" ] && [ ! -d "$p" ] && docker volume rm -f "$v" >/dev/null 2>&1 && echo "removed $v ($p is gone)"
-    done < <(docker volume ls -q --filter label=factory.root 2>/dev/null); echo "BOX=OK gc done";;
+      why=""
+      if [ -n "$p" ] && [ ! -d "$p" ]; then
+        why="$p is gone"
+      elif [ "$IDLE_DAYS" -gt 0 ]; then
+        ts=""
+        [ -f "$uf" ] && ts="$(awk -F'\t' -v v="$v" '$1 == v { print $2; exit }' "$uf" 2>/dev/null | tr -d '\r')"
+        if [ -z "$ts" ] && [ -n "$CFGPY" ]; then
+          ca="$(docker volume inspect --format '{{.CreatedAt}}' "$v" 2>/dev/null | tr -d '\r')"
+          ts="$("$CFGPY" -I -c 'import datetime, re, sys
+s = re.sub(r"(\.\d{6})\d+", r"\1", sys.argv[1].strip().replace("Z", "+00:00"))
+s = re.sub(r" ([+-]\d{2})(\d{2})(?:\s+[A-Z]+)?$", r"\1:\2", s)
+try: print(int(datetime.datetime.fromisoformat(s).timestamp()))
+except Exception: pass' "$ca" 2>/dev/null | tr -d '\r')"
+        fi
+        case "$ts" in ''|*[!0-9]*) ;; *)
+          age_d=$(( (now - ts) / 86400 ))
+          [ "$age_d" -ge "$IDLE_DAYS" ] && why="idle ${age_d}d >= ${IDLE_DAYS}d${p:+, $p}" ;;
+        esac
+      fi
+      if [ -n "$why" ] && docker volume rm "$v" >/dev/null 2>&1; then
+        echo "removed $v ($why)"; rm_v=$((rm_v + 1))
+        if [ -f "$uf" ]; then
+          _ut="$uf.$$"; awk -F'\t' -v v="$v" '$1 != v' "$uf" > "$_ut" 2>/dev/null && mv -f "$_ut" "$uf" 2>/dev/null || rm -f "$_ut" 2>/dev/null
+        fi
+      fi
+    done < <(docker volume ls -q --filter label=factory.root 2>/dev/null)
+    active_projs="$(docker volume ls --filter label=mandos.project --format '{{.Label "mandos.project"}}' 2>/dev/null | tr -d '\r' | sort -u)"
+    while IFS= read -r im; do
+      im="${im%$'\r'}"; [ -n "$im" ] && [ "$im" != "$IMG" ] || continue
+      case "$im" in *'<none>'*) continue ;; esac
+      case "$im" in
+        factory-box:*)
+          docker image rm "$im" >/dev/null 2>&1 && { echo "removed image $im (legacy)"; rm_i=$((rm_i + 1)); } ;;
+        mandos-box:*)
+          ip="$(docker image inspect --format '{{index .Config.Labels "factory.root"}}' "$im" 2>/dev/null | tr -d '\r')"
+          iproj="$(docker image inspect --format '{{index .Config.Labels "mandos.project"}}' "$im" 2>/dev/null | tr -d '\r')"
+          if { [ -n "$ip" ] && [ ! -d "$ip" ]; } || { [ "$IDLE_DAYS" -gt 0 ] && [ -n "$iproj" ] && ! printf '%s\n' "$active_projs" | grep -qxF "$iproj"; }; then
+            docker image rm "$im" >/dev/null 2>&1 && { echo "removed image $im (unused)"; rm_i=$((rm_i + 1)); }
+          fi ;;
+      esac
+    done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E '^(mandos-box|factory-box):' || true)
+    docker image prune -f --filter label=factory.box >/dev/null 2>&1 || true
+    echo "BOX=OK gc done removed_volumes=$rm_v removed_images=$rm_i";;
   *) sed -n '2,/^set -uo/{/^#/p;}' "$0"; exit 2;;
 esac

@@ -2,6 +2,18 @@
 
 All notable changes to **mandos** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.3.6 (2026-12-30)
+
+- **Zero-path package CLI (`mandos`), 1-line bootstrap (`install.py`) & self-fetching `upgrade` (`pyproject.toml`, `mandos_cli/`, `scripts/factory.py`):**
+  - **Installable Python CLI package (`uvx` / `pipx` / `pip`):** Added a zero-dependency PEP 517 build backend (`_build_backend.py`) and `mandos` console entrypoint (`mandos_cli`) bundling all `kit/` files, so any repository can initialize or upgrade Mandos without cloning or passing folder paths (`uvx --from git+https://github.com/MohsenMaaleki/mandos mandos init`, or `curl -fsSL https://raw.githubusercontent.com/MohsenMaaleki/mandos/main/install.py | python3 -`).
+  - **One-command `factory.py init` (`mandos init`):** Auto-detects the repository stack (`node`, `expo`, `python`, `rust`, `go`) and active coding agent (`--harness auto|claude|agy|gemini|codex|opencode|cursor|all`), writes `.factory.json` and stack-matched `scripts/gate*.cmd`, wires `.githooks`, and generates `CLAUDE.md` + `.claude/settings.json` and/or `AGENTS.md` + `GEMINI.md` (`@AGENTS.md`) + `.agents/skills/` + `.agents/hooks.json`.
+  - **Pathless `factory.py upgrade --apply`:** `python scripts/factory.py upgrade [--apply] [--ref <tag>]` now auto-fetches the latest kit from GitHub when no local folder path is given (and auto-resolves `<path>/mandos` to `<path>/mandos/kit` when a root folder is passed).
+- **3-tier automatic Docker storage lifecycle (`scripts/box.sh`, `scripts/factory.py`):**
+  - **Zero duplicate download tarballs in `/cache`:** `box.sh install` now deletes raw download stores (`/cache/pnpm-store`, `/cache/npm`, `/cache/pip`, `/cache/yarn`) immediately after unpacking dependencies into `/work`, preserving `/cache/corepack`, `/cache/mypy`, and `/cache/ruff` for offline runs while cutting per-project Docker volume disk usage by ~40–50%.
+  - **Automatic superseded image cleanup (`ensure_image`):** Rebuilding a box image now automatically removes older `mandos-box:<project>-<stack>-*` and legacy `factory-box:<project>-*` tags and dangling layers for that project.
+  - **Idle-TTL volume & image garbage collection (`box.sh gc [--idle-days <N>]` & `factory.py tidy`):** Active box runs stamp `~/.factory/box-used.tsv` and `/work/.box/last_used`; `box.sh gc` (now usable even from `"box_mode": "off"` repos) evicts orphaned volumes plus volumes idle for `>= 14` days by default (`"box_gc_days"` in `.factory.json`, `0` = deleted folders only) alongside unused legacy `factory-box:*` / `mandos-box:*` images, and `factory.py tidy [--apply]` surfaces and cleans stale Docker box volumes automatically when Docker is running.
+- **Simplified multi-harness Quick Start (`README.md`, `docs/harnesses.md`, `kit/INSTALL.md`):** Replaced the manual multi-step non-Claude setup dropdown with a unified 2-step quick start and side-by-side agent table covering Claude Code, Antigravity (`agy`), Gemini CLI, Codex, OpenCode, and Cursor equally.
+
 ## 0.3.5 (2026-12-29)
 
 - **Universal multi-harness subagent isolation & hook protocol normalization (`scripts/factory.py`, `AGENTS.factory.md`, `docs/harnesses.md`):**
