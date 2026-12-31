@@ -377,7 +377,7 @@ find /work -mindepth 1 \( -name node_modules -o -name .venv -o -name .box \) -pr
 # remove empty folders bottom-up in one pruned walk (never entering node_modules / .venv / .box)
 find /work -mindepth 1 \( -name node_modules -o -name .venv -o -name .box \) -prune -o -type d -print 2>/dev/null | sort -r | xargs rmdir 2>/dev/null || true
 tar -xf - 2>/dev/null || { echo "BOX=ERROR could not unpack the tree inside the box"; exit 3; }
-mkdir -p /work/.box 2>/dev/null && date +%s > /work/.box/last_used 2>/dev/null || true
+[ -d /work/.box ] && date +%s > /work/.box/last_used 2>/dev/null || true
 set +e; sh -c "$BOX_CMD"; rc=$?
 # links are copied as links (and dropped on the other side), and a path that leads out of /work through one is skipped
 if [ -n "$BOX_OUT" ] && [ -d /out ]; then for p in $BOX_OUT; do

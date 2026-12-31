@@ -10,7 +10,7 @@
     <img src="https://img.shields.io/badge/version-0.3.6-0B63CE?style=flat-square" alt="Version 0.3.6" />
     <img src="https://img.shields.io/badge/agents-Claude%20%C2%B7%20agy%20%C2%B7%20Gemini%20%C2%B7%20Codex%20%C2%B7%20OpenCode%20%C2%B7%20Cursor-1E293B?style=flat-square" alt="Agents: Claude, agy, Gemini, Codex, OpenCode, Cursor" />
     <img src="https://img.shields.io/badge/box__mode-ship%20%C2%B7%20strict%20%C2%B7%20off-0F766E?style=flat-square" alt="Box modes: ship, strict, off" />
-    <img src="https://img.shields.io/badge/self--tests-1%2C700%2B%20passing-059669?style=flat-square" alt="1,700+ self-tests passing" />
+    <img src="https://img.shields.io/badge/self--tests-1%2C660%2B%20passing-059669?style=flat-square" alt="1,660+ self-tests passing" />
     <img src="https://img.shields.io/badge/license-MIT-334155?style=flat-square" alt="License: MIT" />
   </p>
 
@@ -231,7 +231,7 @@ Start with [`docs/guide.md`](docs/guide.md), or jump straight to a topic:
 
 ## Testing status & Roadmap
 
-- **Verified end-to-end:** **Claude Code** (daily use on Windows + Docker + web/mobile), **Google Antigravity (`agy` CLI `1.5+` / App / IDE) & Gemini** (standalone + side-by-side dual-harness, protojson subagent hooks, Docker box, `--red`, adversarial gates, clean export), and **Linux CI** (Python 3.9 & 3.12 + Docker, **1,700+ self-tests passing**).
+- **Verified end-to-end:** **Claude Code** (daily use on Windows + Docker + web/mobile), **Google Antigravity (`agy` CLI `1.5+` / App / IDE) & Gemini** (standalone + side-by-side dual-harness, protojson subagent hooks, Docker box, `--red`, adversarial gates, clean export), and **Linux CI** (Python 3.9 & 3.12 + Docker, **1,660+ self-tests passing**).
 - **Still to test live:** **Codex CLI**, **OpenCode**, **Cursor**, and **macOS** live Docker runs.
 - **Next on the roadmap:** Package cooldown defaults, optional OS/microVM sandboxes alongside Docker, and deeper non-Claude adapters.
 

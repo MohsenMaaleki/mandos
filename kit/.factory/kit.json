@@ -139,7 +139,7 @@
   "scripts/adb.sh": "ae4756d05c8a5782e79905c04d3c84e04124593817afa667c8081462d5cd4e50",
   "scripts/box/node.Dockerfile": "42f021519ecf76ba1cb528fa1580f415c17b9cc57b75de313a983578b3aabc6c",
   "scripts/box/python.Dockerfile": "1102089726e2cdf6abf645c0db25511604894f43df3760e7181f556580345d17",
-  "scripts/box.sh": "e4b7e3ba28acde7838dfea66710490bece69852fd9a70576a4e942d25bb1d880",
+  "scripts/box.sh": "4c6ffd45160c03595667b8d5463037698b6dec3987b3109da84e0610bbdd357f",
   "scripts/device.sh": "9d0db462ee98611b2a34b793be19756a0925a6d43c5fe84a6cfa72996aa3af51",
   "scripts/factory.py": "58dbb321b6e9b9f233f39b909a39413a982cb26de8cae1e5fd91d89d14367d95",
   "scripts/gate.cmd": "d7a4e33fde9c85eb2a20f81c37d94745ce74c9d1e816bc08639ae582b0ff41ed",
