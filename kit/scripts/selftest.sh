@@ -447,7 +447,8 @@ out="$(tfy decisions add "Totals are an estimate" --decision "floats stay" --why
 tfy decisions add "Totals are an estimate" --decision "floats stay" --why "nothing is billed from here" --by leader --told "the till computes the invoice" --adds "Leader: rounded at display" >/dev/null
 grep -q '^By: leader' "$TF/docs/decisions.md" && grep -q '^Told: the till computes the invoice' "$TF/docs/decisions.md" && grep -q '^Leader adds: rounded at display' "$TF/docs/decisions.md" && grep -q '^Review by: ' "$TF/docs/decisions.md" && ok || bad "a decision resting on a fact the human stated is the leader's, names the fact, gets a review date, and Leader adds does not repeat the word"
 tfy decisions add "Fast hash for now" --decision "sha256" --why "no time" --by human --said "sha256, leave it" --debt "a migration later" --sources "https://example.org (read 2026-01-01)" >/dev/null
-[ "$(grep -A9 'Fast hash for now' "$TF/docs/decisions.md" | grep '^Review by:' | cut -c12-18)" = "$(date -d '+6 months' +%Y-%m)" ] && ok || bad "a quick fix comes back in 6 months, also when it cites sources"
+want_6m="$("$PYC" -I -B -c 'import time; y, m = divmod(int(time.strftime("%m")) - 1 + 6, 12); print("%04d-%02d" % (int(time.strftime("%Y")) + y, m + 1))')"
+[ "$(grep -A9 'Fast hash for now' "$TF/docs/decisions.md" | grep '^Review by:' | cut -c12-18)" = "$want_6m" ] && ok || bad "a quick fix comes back in 6 months, also when it cites sources"
 TH="$(mktemp -d)"; git -C "$TH" init -q; mkdir -p "$TH/.githooks"; touch "$TH/.githooks/pre-commit" "$TH/.githooks/commit-msg"; chmod +x "$TH"/.githooks/*; HW="$(command -v cygpath >/dev/null && cygpath -m "$TH" || echo "$TH")"
 git -C "$TH" config core.hooksPath "$HW/.githooks"
 "$PYC" -I -B - "$PLUG/scripts" "$HW" <<'EOF' && ok || bad "core.hooksPath written out in full is still this repo's hooks"

@@ -149,7 +149,7 @@
   "scripts/gate.sh": "b380fc2f81dfbbbe3efad63a13593221fffb7e93220ff322a54c49c59c979761",
   "scripts/hook.sh": "1bd8d4ed0292c7c7955a9b46113de299449f2a99221ea69b93f25488d1436707",
   "scripts/launch-leader.sh": "e7cf8b3dba5c74130db814a183586232f868c9e951c5e21e46a21990b74f27d9",
-  "scripts/selftest.sh": "9a1cbc0bf4dc1371a2722225fb8ee73f4f97f38321a798bd782f8e054ef4063f",
+  "scripts/selftest.sh": "89508d4066993db079c890e2ef4cbfa066f0d47089e5ecb8a474313d67917f59",
   "scripts/verify.cmd": "fadf4ee3006d9e1fe203925a076db82e603d48a77162796698f2299e21beb31b",
   "scripts/web.sh": "be109dc34b95e420c5bd0ece088e50cc1705e6f57aca724fa0f551a3a8e3899e"
  },
